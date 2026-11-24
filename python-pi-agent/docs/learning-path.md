@@ -1,5 +1,7 @@
 # Learning Path
 
+平台适配练习：完成配置加载和工具循环后阅读[第 57 章](../tutorials/57-qianwen-provider.md)，运行示例 60。只在同一份 YAML 中修改平台/model，解释为什么千问上的 DeepSeek 仍使用 name=qianwen；核对 enable_thinking、思考回传、工具续写和空 choices 尾部 usage。用截断和取消测试说明一次 finish_reason 为何不等于传输已完整结束。
+
 子会话练习：在工具波次和 Phase 1 恢复之后阅读[第 56 章](../tutorials/56-restricted-subagents.md)，运行示例 59 的成功和 abort 模式。沿 Profile → Gate continuation → 本地 child Runtime → 原 Agent loop 解释权限交集、上下文隔离、深度和取消；用 OTel 测试核验父工具/子 Run 和 token 计数，比较父未提交 unknown 与真实 PG 已提交结果恢复。
 
 并发工具练习：完成工具循环、Middleware 和 Phase 1 writer/lease/recovery 后阅读[第 55 章](../tutorials/55-concurrent-tool-waves.md)，运行示例 58 的 1、3、3 加 abort 三种模式。比较执行完成与提交顺序，证明 read/write/read 因果与未提交尾部 unknown；解释子任务取消和异常组为何需要专门归一化。使用同一配置入口进入 Phase 4，独立记录批次耗时和 P95，不以示例轨迹推断加速倍数。

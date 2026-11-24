@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+千问平台适配沿用既有固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 Provider/模型注册与 Chat wire 概念映射，不新增上游符号或版本断言。Definition=既有 ModelProvider/消息/事件，Provider=QianwenProvider，Consumer=默认 Catalog/Builder/原 loop，Lifecycle=显式构造/幂等关闭/取消，Evidence=MockTransport 工具续轮与错误测试。DeepSeek Harness 对照显式能力接缝，省略自动目录发现、多模态、密文思考与专属 API。参见[教程 57](../tutorials/57-qianwen-provider.md)；既有具体上游符号映射继续适用。
+
 受限子会话（ADR 0059）复用本项目原 Tool、Profile、SessionSpec、Session 和 OTel 适配器。Definition=委派 Profile/固定副作用/调用 scope/RunParent，Provider=受限 child Runtime，Consumer=普通父工具调用，Lifecycle=调用绑定、借用共享端口、abort/join/关闭子 Runtime，Evidence=FakeProvider、权限/深度/取消、PG 父提交恢复与 Span/计数测试。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有小核心和 Session 概念映射，不新增上游同名 API 承诺；DeepSeek Harness 对照显式接缝与可重放证据，省略独立子任务恢复、树预算与外部效果去重。见[教程 56](../tutorials/56-restricted-subagents.md)。
 
 工具并发波次（ADR 0058）是 Python loop 的显式可选调度能力，默认仍逐调用串行。Definition=配置和准备条目，Provider=有序波次调度器，Consumer=同一 Agent loop，Lifecycle=批次 TaskGroup/Semaphore 与原资源 owner，Evidence=确定性事件轨迹、保序提交、失租/中断/接管契约测试。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有工具/Session 概念映射，不声称上游提供同名波次或分布式恢复 API；DeepSeek Harness 对照显式能力接缝和可重放证据。省略路径锁、外部效果去重与自动工具重放。见[教程 55](../tutorials/55-concurrent-tool-waves.md)。

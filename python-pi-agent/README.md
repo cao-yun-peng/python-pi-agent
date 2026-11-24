@@ -33,6 +33,8 @@ agent.yaml -> coding_profile -> BashTool -> SandboxedBashExecutor -> Docker work
 
 ## 开发与 CI
 
+千问平台已接入默认 ProviderCatalog：在同一份 `agent.yaml` 中设置 `name: qianwen`、`model: deepseek-v4.1-flash` 和 `api_key_env: DASHSCOPE_API_KEY`，既有配置入口即可运行。`agent.yaml.example` 提供配置，兼容文本模型可修改 model 与适用选项；平台专属能力仍受适配范围限制。见[第 57 章](tutorials/57-qianwen-provider.md)和[默认离线示例 60](examples/60_qianwen_runtime.py)。
+
 Part B 受限子会话已实现：SubagentTool 使用现有 Profile/Gate、Session 和 loop，为每次委派建立隔离的本地子 Runtime；固定副作用参与工具波次，权限取交集，限制深度/逻辑请求数，父取消/失租等待子任务退出。父子 OTel Span 和子用量沿原观察链关联，父分布式提交/unknown 恢复不变。见[第 56 章](tutorials/56-restricted-subagents.md)、[示例 59](examples/59_restricted_subagents.py)和 [ADR 0059](docs/adr/0059-restricted-subagent-sessions.md)。子任务独立持久恢复和全树预算留待后续。
 
 Phase 3a 工具并发已实现：`AgentComponents`/`AgentProfile` 的 `max_concurrent_tool_calls` 或 Builder 的 `with_max_concurrent_tool_calls()` 显式切换 1 vs N，默认逐调用串行；只读连续波次并发，write/external 独占，结果按原顺序通过原 writer 提交。取消/失租和 unknown 恢复契约不变。见[第 55 章](tutorials/55-concurrent-tool-waves.md)、[示例 58](examples/58_concurrent_tools.py)和 [ADR 0058](docs/adr/0058-ordered-concurrent-tool-waves.md)；Phase 4 P95 压测另行交付。

@@ -1,5 +1,9 @@
 # Architecture
 
+## 千问平台 Provider
+
+`provider.name: qianwen` 经原 YAML loader → QianwenSettings/Config → 默认 ProviderCatalog → Builder 进入原 Runtime。`model` 独立选择平台托管模型；所有平台共用原 `agent.yaml` 入口。适配器复用 Chat codec，将 thinking 转为 enable_thinking，回传历史思考并消费尾部 usage。严格检查 Finish/DONE；取消退出响应上下文，Builder 关闭自有客户端。循环、工具执行、durable log 与恢复格式不变。范围及离线证据见[教程 57](../tutorials/57-qianwen-provider.md)、[示例 60](../examples/60_qianwen_runtime.py)与 test_qianwen_provider.py。
+
 ## 受限子会话 ADR 0059
 
 `application/subagents.py` 将委派封装为普通 Tool，使用最终授权的父 Components、SubagentProfile 和固定副作用上限收紧能力。每次创建本地内存 child Runtime，复用 StaticSessionSpecResolver、AgentSession 和同一 loop；父只持久化最终 ToolOutput。Profile 不能安装新能力，Gate continuation 依次执行 ceiling/父/子策略且只调用真实工具一次；子审批独立。

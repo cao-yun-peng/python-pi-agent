@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增千问平台 Chat Completions Provider 和默认 Catalog 注册；通过原有单一 YAML 入口选择平台托管模型，映射 enable_thinking、回传思考、读取流尾 usage/cache。补齐工具续写、错误/截断/超时/取消/关闭的离线测试、示例 60 和教程 57；不修改 Agent loop 或会话格式。
+
 - 新增显式请求记录接缝：RecordingModelProvider 在调用前保存最终消息、工具定义、身份及公共设置，支持内存替身与排他发布的文件快照；写入失败或取消不调用模型。独立记录 v1 保留 Session message codec v6，已有 Session 格式不变。示例 44、第 42 章和 ADR 0044 覆盖进程退出后无检索源的离线还原。
 
 - **具体导入破坏性变更：**ProviderCandidate、AttemptFailure、RetryDecision、RetryAction 从 providers.runtime 移至 ports；SessionSpecResolver 从 ports 移至 runtime.session_spec。旧属性移除，不留转导出；根包既有 DTO 导出和 api.SessionSpecResolver 保持同一对象。新增 AST 依赖护栏，扩展四个核心模块的 strict mypy 范围。见 ADR 0043、教程 41。

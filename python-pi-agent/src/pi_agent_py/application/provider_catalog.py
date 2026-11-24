@@ -15,6 +15,7 @@ from .configuration import (
     _parse_deepseek_settings,
     _parse_glm_settings,
     _parse_kimi_settings,
+    _parse_qianwen_settings,
     _parse_timicc_settings,
     _validate_env_name,
     _validated_builtin_settings,
@@ -28,6 +29,8 @@ from ..providers import (
     GLMProvider,
     KimiConfig,
     KimiProvider,
+    QianwenConfig,
+    QianwenProvider,
     TimiccResponsesConfig,
     TimiccResponsesProvider,
 )
@@ -187,6 +190,15 @@ def default_provider_catalog() -> ProviderCatalog:
                 state_owners=frozenset({"timicc-responses"}),
                 parse_settings=lambda raw: _validated_builtin_settings(
                     _parse_timicc_settings(raw)
+                ),
+            ),
+            ProviderRegistration(
+                "qianwen",
+                lambda config: QianwenProvider(
+                    _expect_config(config, QianwenConfig, "qianwen")
+                ),
+                parse_settings=lambda raw: _validated_builtin_settings(
+                    _parse_qianwen_settings(raw)
                 ),
             ),
         )

@@ -37,6 +37,9 @@ from ..providers import (
     KimiReasoningEffort,
     KimiThinkingKeep,
     KimiThinkingMode,
+    QianwenConfig,
+    QianwenReasoningEffort,
+    QianwenThinkingMode,
     ReasoningEffort,
     TimiccReasoningEffort,
     TimiccReasoningSummary,
@@ -57,6 +60,11 @@ from ..providers._provider_support import (
     KIMI_DEFAULT_MODEL,
     TIMICC_DEFAULT_API_KEY_ENV,
     TIMICC_DEFAULT_BASE_URL,
+)
+from ..providers.qianwen import (
+    QIANWEN_DEFAULT_API_KEY_ENV,
+    QIANWEN_DEFAULT_BASE_URL,
+    QIANWEN_DEFAULT_MODEL,
 )
 
 ProviderName: TypeAlias = str
@@ -155,6 +163,31 @@ _UniqueKeySafeLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
     _construct_unique_mapping,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class QianwenSettings:
+    """Non-secret platform configuration, independent of model vendor."""
+
+    api_key_env: str = QIANWEN_DEFAULT_API_KEY_ENV
+    model: str = QIANWEN_DEFAULT_MODEL
+    base_url: str = QIANWEN_DEFAULT_BASE_URL
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+    thinking: QianwenThinkingMode | None = None
+    reasoning_effort: QianwenReasoningEffort | None = None
+    max_tokens: int | None = None
+    name: Literal["qianwen"] = field(default="qianwen", init=False)
+
+    def build(self, api_key: str) -> QianwenConfig:
+        return QianwenConfig(
+            api_key=api_key,
+            model=self.model,
+            base_url=self.base_url,
+            timeout_seconds=self.timeout_seconds,
+            thinking=self.thinking,
+            reasoning_effort=self.reasoning_effort,
+            max_tokens=self.max_tokens,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -570,6 +603,24 @@ def _parse_provider(
 def _validated_builtin_settings(settings: SettingsT) -> SettingsT:
     settings.build("configuration-validation-placeholder")
     return settings
+
+
+def _parse_qianwen_settings(values: Mapping[str, object]) -> QianwenSettings:
+    options: dict[object, object] = {key: value for key, value in values.items()}
+    _reject_unknown_keys(options, _COMMON_PROVIDER_KEYS, context="Qianwen provider")
+    return QianwenSettings(
+        api_key_env=_env_name(options, "api_key_env", QIANWEN_DEFAULT_API_KEY_ENV),
+        model=_string(options, "model", QIANWEN_DEFAULT_MODEL),
+        base_url=_string(options, "base_url", QIANWEN_DEFAULT_BASE_URL),
+        timeout_seconds=_positive_number(
+            options, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS,
+        ),
+        thinking=cast(QianwenThinkingMode | None, _optional_string(options, "thinking")),
+        reasoning_effort=cast(
+            QianwenReasoningEffort | None, _optional_string(options, "reasoning_effort"),
+        ),
+        max_tokens=_optional_positive_int(options, "max_tokens"),
+    )
 
 
 def _parse_deepseek_settings(values: Mapping[str, object]) -> DeepSeekSettings:

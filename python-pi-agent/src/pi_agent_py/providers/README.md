@@ -2,6 +2,8 @@
 
 本目录解决的问题：把供应商的 HTTP 请求和流式响应转换成 Agent Loop 能消费的统一事件流。本文依据当前工作区源码及相邻离线测试整理；字段默认值描述本项目实现，不代表供应商最新服务规格。
 
+千问平台适配见 [`qianwen.py`](qianwen.py) 与[教程 57](../../../tutorials/57-qianwen-provider.md)：name=qianwen 选择平台、model 选择托管模型；复用 Chat codec，将 thinking 转为 enable_thinking，保留历史思考和流尾用量，严格检查 finish/DONE。它通过原 Catalog/Builder 和同一份 agent.yaml 组装；test_qianwen_provider.py 验证工具闭环、错误、取消和资源所有权。下文四家原有 Provider 的行为说明保持各自范围。
+
 ## 1. 先看边界和数据流
 
 ```mermaid

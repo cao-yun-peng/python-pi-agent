@@ -20,6 +20,12 @@ from .timicc_responses import (
     TimiccResponsesConfig,
     TimiccResponsesProvider,
 )
+from .qianwen import (
+    QianwenConfig,
+    QianwenProvider,
+    QianwenReasoningEffort,
+    QianwenThinkingMode,
+)
 
 __all__ = [
     "DeepSeekConfig",
@@ -33,6 +39,10 @@ __all__ = [
     "KimiReasoningEffort",
     "KimiThinkingKeep",
     "KimiThinkingMode",
+    "QianwenConfig",
+    "QianwenProvider",
+    "QianwenReasoningEffort",
+    "QianwenThinkingMode",
     "ReasoningEffort",
     "ThinkingMode",
     "TimiccReasoningEffort",

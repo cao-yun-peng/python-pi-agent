@@ -82,7 +82,7 @@ class CatalogConfigurationTests(unittest.TestCase):
     def test_catalog_extension_is_immutable_and_checks_duplicate_names(self) -> None:
         original = default_provider_catalog()
         extended = original.with_registration(echo_registration())
-        self.assertEqual(original.names, ("deepseek", "kimi", "glm", "timicc"))
+        self.assertEqual(original.names, ("deepseek", "kimi", "glm", "timicc", "qianwen"))
         self.assertIn("echo", extended.names)
         with self.assertRaises(ValueError):
             extended.with_registration(echo_registration())
