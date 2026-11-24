@@ -120,8 +120,14 @@ class OtelTelemetrySink:
         key = (env.session_id, env.run_id)
         when = round(env.occurred_at * 1_000_000_000)
         if kind == "run_started":
+            parent = None
+            if env.run_parent is not None:
+                reference = env.run_parent
+                owner = self._runs.get((reference.session_id, reference.run_id))
+                if owner is not None:
+                    parent = owner.children.get(reference.span_id)
             self._runs[key] = _RunSpans(
-                root=self._start("run", when, env), last_event=when
+                root=self._start("run", when, env, parent), last_event=when
             )
             return
         if kind == "run_settled":

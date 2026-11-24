@@ -2,6 +2,7 @@
 
 | 知识点 | 理论 | 最小实现 | 完整实现 | 测试 | 教程 | 掌握标准 |
 |---|---|---|---|---|---|---|
+| 受限子会话 ADR 0059 | 能力交集、上下文隔离、调用树取消、跨 Run Span | SubagentTool / RestrictedSubagentFactory / Invocation scope | Part B 本地子 Session 完成；父保持原 fenced 提交与 unknown，子无独立恢复 | 并发/保序、单次执行、审批/深度/步数、失租/取消、真实 PG 提交恢复与 OTel 用量 | [第 56 章](../tutorials/56-restricted-subagents.md)、示例 59 | 能证明子权限不扩大、无孤儿任务，区分 scope/观察 parent 与 durable 事实，以及子请求和全树预算 |
 | 工具并发波次 ADR 0058 | 副作用因果、结构化并发、保序提交、未知结果 | tool_scheduler + 同一 Agent loop | Phase 3a 完成；1 vs N 显式配置，write/external 独占；Phase 4 P95 测量另行交付 | 默认时序、限流/Hook 快照、取消/失租、部分提交恢复与接管、真实 PG/Redis Runtime | [第 55 章](../tutorials/55-concurrent-tool-waves.md)、示例 58 | 能证明乱序完成仍保序落盘，解释 ExceptionGroup 分类与 unknown，区分单批 N 和跨 Session 并发 |
 | 存储后端归组 ADR 0057 | 共享规则与后端 I/O、不同存储能力的边界 | storage 共享模块 + postgres 子包 | PG 归组完成，旧入口删除，稳定 API 不变 | AST/SQL 等价、共享契约、资源打包与真实存储回归 | [目录导航](../src/pi_agent_py/storage/README.md)、教程 49–54 | 能定位 PG 事务与共享转换，解释 Redis 与 PG 的配合，确认迁移内容未变 |
 | 统一环境与 benchmark ADR 0056 | 可重复实验、统计口径、正确性与性能边界 | Compose / distributed_dev / benchmark_report / recovery_benchmark / benchmark_cli | 阶段 8 完成；显式四场景 FakeProvider 测量，无生产 HA 承诺 | 纯统计、手动时钟超时/重复取消、脱敏；真实双 pool/client 与统一 verify | [第 54 章](../tutorials/54-distributed-dev-benchmark.md)、示例 57 | 能解释计时边界、复核版本/配置/样本，改变并发并保存报告，不把小样本 p99 当生产 SLO |

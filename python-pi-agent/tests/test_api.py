@@ -35,6 +35,8 @@ from pi_agent_py.api import (
 
 _STABLE_EXPORTS = frozenset(
     """
+    RestrictedSubagentFactory SubagentProfile SubagentTool RunParent
+    InvocationBindableTool ToolInvocationScope
     SessionRecoveryWorker RecoveryWorkerSettings RecoveryPass RecoveryAttempt
     RegisteredRecoveryDispatcher RecoveryDispatchSettings RecoveryRuntimeFactory
     RecoveryDispatcher RecoveryOutcome RecoveryConfigurationError

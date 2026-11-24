@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from contextlib import AbstractAsyncContextManager
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from .execution_domain import (
     ExecutionGrant, ExecutionMutation, ExecutionReceipt, FinishRun,
@@ -521,6 +521,25 @@ class Tool(Protocol):
     ) -> ToolOutput:
         """Execute using context.definition as the authoritative invocation contract."""
         ...
+
+
+class ToolInvocationScope(Protocol):
+    """Borrowed, invocation-local supervision supplied only by the runtime."""
+
+    @property
+    def depth(self) -> int: ...
+
+    @property
+    def event_sink(self) -> EventSink: ...
+
+    def ensure_active(self) -> None: ...
+
+
+@runtime_checkable
+class InvocationBindableTool(Protocol):
+    """Optional tool extension; returns a fresh binding without global state."""
+
+    def bind_invocation(self, scope: ToolInvocationScope) -> Tool: ...
 
 
 class ToolExecutionGate(Protocol):

@@ -11,6 +11,7 @@ from typing import Literal
 
 from ._observation import _RuntimeObservation
 from ..runtime.components import AgentComponents
+from ..runtime.invocation import ExecutionScope
 from ..domain import (
     AgentResult,
     EventKind,
@@ -211,6 +212,7 @@ class AgentRuntime:
         _observation: _RuntimeObservation | None = None,
         distributed_execution: DistributedExecution | None = None,
         recovery_worker: SessionRecoveryWorker | None = None,
+        execution_scope: ExecutionScope | None = None,
     ) -> None:
         if not isinstance(components, AgentComponents):
             raise TypeError("AgentRuntime requires AgentComponents")
@@ -226,6 +228,7 @@ class AgentRuntime:
         if session_store is None:
             raise TypeError("session_store is required")
         self._components = components
+        self._execution_scope = execution_scope
         self._session_store = session_store
         self._distributed_execution = distributed_execution
         self._recovery_worker = recovery_worker
@@ -480,6 +483,7 @@ class AgentRuntime:
             ),
             plugin_host=self._plugin_host,
             distributed_execution=execution,
+            execution_scope=self._execution_scope,
         )
 
     def _remove_expired_locked(self, now: float) -> list[_SessionEntry]:

@@ -8,6 +8,8 @@ from collections.abc import Callable
 from uuid import uuid4
 
 from .components import AgentComponents
+from .invocation import ExecutionScope
+from ..providers.dispatch import bind_model_dispatch
 from ..domain import (
     AgentResult,
     EventProvenance,
@@ -55,6 +57,7 @@ class AgentSession:
         control_claim_lease_seconds: float = 30.0,
         clock: Callable[[], float] = time.time,
         distributed_execution: DistributedExecution | None = None,
+        execution_scope: ExecutionScope | None = None,
     ) -> None:
         if not isinstance(components, AgentComponents):
             raise TypeError("AgentSession requires AgentComponents")
@@ -63,6 +66,9 @@ class AgentSession:
         self._session_id = session_id
         self._session_store = session_store
         self._components = components
+        self._execution_scope = execution_scope
+        if distributed_execution is not None and execution_scope is not None:
+            raise ConfigurationError("child execution scopes use local sessions")
         self._event_sink = ensure_isolated_event_sink(event_sink)
         self._plugin_host = plugin_host
         self._plugin_lease: PluginSessionLease | None = None
@@ -101,10 +107,12 @@ class AgentSession:
         cls, session_id: str, store: SessionStore, components: AgentComponents, *,
         event_sink: EventSink, plugin_host: PluginHost | None,
         distributed_execution: DistributedExecution | None = None,
+        execution_scope: ExecutionScope | None = None,
     ) -> AgentSession:
         session = cls(
             session_id, store, components, event_sink=event_sink, plugin_host=plugin_host,
             distributed_execution=distributed_execution,
+            execution_scope=execution_scope,
         )
         session._control.observe_dispatch_start = True
         return session
@@ -343,6 +351,10 @@ class AgentSession:
             writer = await self._load_recovered_writer(run_id=run_id)
 
             components = self._components
+            scope = self._execution_scope
+            if scope is not None:
+                scope.ensure_active()
+                components = components.replace(provider=bind_model_dispatch(components.provider, scope))
             system_prompt = components.resolve_system_prompt() if not writer.snapshot.messages else None
             if not writer.snapshot.messages and system_prompt is not None:
                 await writer.commit(
@@ -398,6 +410,8 @@ class AgentSession:
                     provider_request_hook=self._plugin_lease,
                     steering_receiver=self._control.receive_steering,
                     dispatch_started=queued.dispatch_started,
+                    dispatch_gate=scope.ensure_active if scope is not None else None,
+                    execution_depth=scope.depth if scope is not None else 0,
                 ),
                 next_turn_hook=self._compactor.next_turn_hook(
                     writer, components.next_turn_hook

@@ -10,6 +10,9 @@ from .application.runtime import (
     SessionPoolPolicy,
 )
 from .application.builder import AgentRuntimeBuilder
+from .application.subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
+from .domain import RunParent
+from .ports import InvocationBindableTool, ToolInvocationScope
 from .tools.schema import JsonSchemaValidator, SubsetSchemaValidator
 from .ports import SchemaValidator
 from .tools.decorator import DecoratedTool, ToolError, tool
@@ -262,6 +265,8 @@ from .tools.workspace.find import FindTool
 from .tools.workspace.grep import GrepTool
 
 __all__ = [
+    "RestrictedSubagentFactory", "SubagentProfile", "SubagentTool", "RunParent",
+    "InvocationBindableTool", "ToolInvocationScope",
     "WorkspaceWriteRequest", "WorkspaceEditRequest", "WorkspaceMutationResult", "WorkspaceMutations",
     "WorkspaceQueryRequest", "WorkspaceQueryLimits", "WorkspaceQueryResult", "WorkspaceQueries",
     "WorkspaceEntry", "WorkspaceMatch", "WriteTool", "EditTool", "LsTool", "FindTool", "GrepTool",

@@ -73,6 +73,7 @@ class DistributedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         compaction=None,
         resolver_factory=None,
         concurrency=1,
+        gate=None,
     ):
         builder = (
             AgentRuntimeBuilder()
@@ -94,6 +95,8 @@ class DistributedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         if compaction:
             builder.with_compaction(policy=None, strategy=compaction)
+        if gate is not None:
+            builder.with_execution_gate(gate)
         if resolver_factory:
             builder.with_session_spec_resolver_factory(resolver_factory)
         runtime = await builder.build()
@@ -498,6 +501,36 @@ class DistributedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             [(m.tool_call_id, m.is_error) for m in results], [("a", False), ("b", True)]
         )
         self.assertEqual(results[0].content, "already committed")
+
+    async def test_subagent_lease_loss_cancels_child_and_resume_does_not_reexecute(self):
+        from pi_agent_py.api import AgentComponents, DeclaredSideEffectGate, RestrictedSubagentFactory, SubagentTool
+
+        provider = FakeProvider([
+            [ToolCall("delegate", "subagent", {"prompt": "child"}), Finish("tool_calls")],
+            [WaitUntilCancelled()],
+        ])
+        gate = DeclaredSideEffectGate(allowed_side_effects=("read",))
+        delegate = SubagentTool(RestrictedSubagentFactory(AgentComponents(provider, execution_gate=gate)))
+        session = await (await self.runtime(provider, tools=(delegate,), gate=gate)).open_session("s")
+        handle = await session.submit("parent")
+        await handle.events().aclose()
+        await provider.blocked.wait()
+        await pump_until(lambda: self.clock.pending_sleeps == 1)
+        self.leases.clear()
+        self.clock.advance(10)
+        with self.assertRaises(LeaseLostError):
+            await handle.result()
+        self.assertEqual((await self.store.load_execution("s", handle.run_id)).state, "running")
+        child = provider.request_contexts[1].session_id
+        self.assertEqual((await self.store.load(child)).messages, ())
+        resumed = await (await self.runtime(FakeProvider([[TextDelta("recovered"), Finish()]]),
+            tools=(delegate,), gate=gate)).open_session("s")
+        result = await resumed.resume(handle.run_id)
+        outputs = [m for m in result.messages if m.role == "tool"]
+        self.assertEqual(outputs[0].structured_content["outcome"], "unknown")
+        self.assertEqual(len(provider.requests), 2)
+        self.assertFalse(any(t.get_name().startswith(("tool-call:", "agent-run:", "agent-session:"))
+            for t in asyncio.all_tasks()))
 
     async def test_concurrent_prefix_crash_and_lost_reply_preserve_recovery(self):
         for lost_reply in (False, True):

@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+受限子会话（ADR 0059）复用本项目原 Tool、Profile、SessionSpec、Session 和 OTel 适配器。Definition=委派 Profile/固定副作用/调用 scope/RunParent，Provider=受限 child Runtime，Consumer=普通父工具调用，Lifecycle=调用绑定、借用共享端口、abort/join/关闭子 Runtime，Evidence=FakeProvider、权限/深度/取消、PG 父提交恢复与 Span/计数测试。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有小核心和 Session 概念映射，不新增上游同名 API 承诺；DeepSeek Harness 对照显式接缝与可重放证据，省略独立子任务恢复、树预算与外部效果去重。见[教程 56](../tutorials/56-restricted-subagents.md)。
+
 工具并发波次（ADR 0058）是 Python loop 的显式可选调度能力，默认仍逐调用串行。Definition=配置和准备条目，Provider=有序波次调度器，Consumer=同一 Agent loop，Lifecycle=批次 TaskGroup/Semaphore 与原资源 owner，Evidence=确定性事件轨迹、保序提交、失租/中断/接管契约测试。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有工具/Session 概念映射，不声称上游提供同名波次或分布式恢复 API；DeepSeek Harness 对照显式能力接缝和可重放证据。省略路径锁、外部效果去重与自动工具重放。见[教程 55](../tutorials/55-concurrent-tool-waves.md)。
 
 存储布局（ADR 0057）仅调整 Python 模块归组：共享规则留在 storage，PG 实现进入 postgres 子包，删除旧入口。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 Session 历史概念与既有映射，不增加上游 API 等价承诺；DeepSeek Harness 对照能力边界与单份可复用规则。此次不新增存储能力或生产复杂度。

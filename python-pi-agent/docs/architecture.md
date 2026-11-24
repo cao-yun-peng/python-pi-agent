@@ -1,5 +1,13 @@
 # Architecture
 
+## 受限子会话 ADR 0059
+
+`application/subagents.py` 将委派封装为普通 Tool，使用最终授权的父 Components、SubagentProfile 和固定副作用上限收紧能力。每次创建本地内存 child Runtime，复用 StaticSessionSpecResolver、AgentSession 和同一 loop；父只持久化最终 ToolOutput。Profile 不能安装新能力，Gate continuation 依次执行 ceiling/父/子策略且只调用真实工具一次；子审批独立。
+
+可选 InvocationBindableTool 在实际工具 span 建立后得到调用局部 ToolInvocationScope；显式 ExecutionScope 贯穿子 Runtime/Session，传递深度与祖先 guard。模型通过原 bind_model_dispatch 检查，工具通过 dispatch_gate 检查；取消 abort 并等待子 Runtime，LeaseLostError 不转业务 ToolOutput。子不借父 writer，不成为独立分布式 Run；父恢复保留已提交结果，缺失项仍补 unknown。
+
+观察 envelope 的可选 RunParent 由委派事件转发器设置，现有 OTel 在 run_started 解析跨 Run 父工具 Span；子 usage 仅转发一次，父 AgentResult.usage 口径不变。默认只读、depth=1、steps=4，支持显式受限递归和 write/external 屏障；不含全树预算、子任务独立恢复或 OS 隔离。见 [ADR 0059](adr/0059-restricted-subagent-sessions.md)、[教程 56](../tutorials/56-restricted-subagents.md)和[示例 59](../examples/59_restricted_subagents.py)。
+
 ## 工具并发波次 ADR 0058
 
 Components/Profile/Builder 显式配置 `max_concurrent_tool_calls`，默认 1 保留逐调用生命周期；SessionSpec 按值比较。N>1 顺序预检和审批，`runtime/tool_scheduler.py` 将连续 none/read 归为只读波次，write/external、未知声明和预检失败为单条边界。TaskGroup 拥有任务，Semaphore 同时限制执行与结果 Middleware；Tool/Gate/Hook 必须可重入。

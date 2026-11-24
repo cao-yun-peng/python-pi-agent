@@ -91,6 +91,7 @@ class PostgresRuntimeTests(PostgresFixture, unittest.IsolatedAsyncioTestCase):
     async def runtime(
         self, provider, *, execution=None, tools=(), summary=None, system_prompt=None,
         concurrency=1,
+        gate=None,
     ):
         builder = (
             AgentRuntimeBuilder()
@@ -109,6 +110,8 @@ class PostgresRuntimeTests(PostgresFixture, unittest.IsolatedAsyncioTestCase):
         )
         if summary:
             builder.with_compaction(policy=None, strategy=summary)
+        if gate is not None:
+            builder.with_execution_gate(gate)
         runtime = await builder.build()
         self.runtimes.append(runtime)
         return runtime
@@ -122,6 +125,31 @@ class PostgresRuntimeTests(PostgresFixture, unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SessionStorageError):
             await handle.result()
         return handle.run_id
+
+    async def test_subagent_result_survives_real_parent_commit_interruption(self):
+        from pi_agent_py.api import AgentComponents, DeclaredSideEffectGate, RestrictedSubagentFactory, SubagentTool
+
+        provider = FakeProvider([
+            [ToolCall("delegate", "subagent", {"prompt": "child"}), Finish("tool_calls")],
+            [TextDelta("child result"), Finish()],
+        ])
+        gate = DeclaredSideEffectGate(allowed_side_effects=("read",))
+        delegate = SubagentTool(RestrictedSubagentFactory(AgentComponents(provider, execution_gate=gate)))
+        session = await (await self.runtime(provider, execution=CrashAfterTool(self.execution),
+            tools=(delegate,), gate=gate)).open_session("s")
+        handle = await session.submit("parent")
+        await handle.events().aclose()
+        with self.assertRaises(SessionStorageError):
+            await handle.result()
+        second = FakeProvider([[TextDelta("recovered"), Finish()]])
+        resumed = await (await self.runtime(second, tools=(delegate,), gate=gate)).open_session("s")
+        result = await resumed.resume(handle.run_id)
+        outputs = [m for m in result.messages if m.role == "tool"]
+        self.assertEqual([(m.content, m.is_error) for m in outputs], [("child result", False)])
+        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(second.request_contexts[0].request_number, 2)
+        record = await self.execution.load_execution("s", handle.run_id)
+        self.assertEqual((record.state, record.attempt, record.checkpoint.dispatches), ("completed", 2, 2))
 
     async def test_concurrent_tool_prefix_survives_real_commit_interruption(self):
         started = []

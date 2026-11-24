@@ -8,11 +8,12 @@ import time
 from collections import Counter
 from copy import deepcopy
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from uuid import uuid4
 
 from .components import AgentComponents
 from .middleware import _MiddlewareChain
+from .invocation import ExecutionScope
 from .tool_scheduler import (
     PreparedToolCall, RejectedToolCall, ToolEntry, execute_ordered_waves,
 )
@@ -47,6 +48,7 @@ from ..errors import (
     AgentLoopLimitError,
     ContextPreparationError,
     InternalError,
+    LeaseLostError,
     ModelProtocolError,
     ProviderError,
     SandboxError,
@@ -64,6 +66,8 @@ from ..ports import (
     NextTurnHook,
     ProviderRequestHook,
     Tool,
+    ToolInvocationScope,
+    InvocationBindableTool,
 )
 from ..observability._session_events import (
     _duration_ms,
@@ -86,6 +90,14 @@ class _BoundTool:
 
     definition: ToolDefinition
     implementation: Tool
+
+    def bind_invocation(self, scope: ToolInvocationScope) -> Tool:
+        if not isinstance(self.implementation, InvocationBindableTool):
+            return self
+        bound = self.implementation.bind_invocation(scope)
+        if bound.definition != self.definition:
+            raise InternalError("invocation binding cannot change the tool contract")
+        return _BoundTool(self.definition, bound)
 
     async def execute(
         self, arguments: JSONObject, context: ToolExecutionContext,
@@ -136,6 +148,7 @@ class _AgentWiring:
     boundary: Callable[[], Awaitable[_BoundaryDecision]] | None = None
     dispatch_gate: Callable[[], None] | None = None
     external_settlement: bool = False
+    execution_depth: int = 0
 
 
 class Agent:
@@ -853,6 +866,7 @@ class Agent:
             self._wiring.dispatch_gate()
         call = context.call
         span_id = uuid4().hex
+        context = replace(context, span_id=span_id)
         started_at = time.perf_counter()
         self._emit(
             "tool_execution_started",
@@ -866,6 +880,11 @@ class Agent:
         )
         outcome = "success"
         try:
+            if isinstance(tool, _BoundTool):
+                tool = tool.bind_invocation(ExecutionScope(
+                    self._wiring.execution_depth, self._event_sink,
+                    self._ensure_tool_dispatch_active,
+                ))
             timeout = context.definition.timeout_seconds
             if timeout is None:
                 output = await self._components.execution_gate.execute(
@@ -895,6 +914,15 @@ class Agent:
                 outcome="cancelled",
                 request_number=context.request_number,
                 call_index=context.call_index,
+                session_id=context.session_id,
+            )
+            raise
+        except LeaseLostError:
+            self._emit(
+                "tool_execution_finished", "capability", span_id=span_id,
+                tool_call_id=call.id, tool_name=call.name, outcome="cancelled",
+                duration_ms=_duration_ms(started_at),
+                request_number=context.request_number, call_index=context.call_index,
                 session_id=context.session_id,
             )
             raise

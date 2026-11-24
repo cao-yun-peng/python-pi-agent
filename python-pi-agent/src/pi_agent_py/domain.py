@@ -612,6 +612,7 @@ class ToolExecutionContext:
     approval: ApprovalDecision | None = None
     run_id: str | None = None
     turn_id: str | None = None
+    span_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.call.name != self.definition.name:
@@ -622,7 +623,7 @@ class ToolExecutionContext:
             raise ValueError("call_index must be greater than zero")
         if self.session_id is not None and not self.session_id.strip():
             raise ValueError("session_id must not be empty")
-        for name, value in (("run_id", self.run_id), ("turn_id", self.turn_id)):
+        for name, value in (("run_id", self.run_id), ("turn_id", self.turn_id), ("span_id", self.span_id)):
             if value is not None and not value.strip():
                 raise ValueError(f"{name} must not be empty")
         if self.turn_id is not None and self.run_id is None:
@@ -1163,6 +1164,22 @@ class SessionOpenRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class RunParent:
+    """Trusted internal identity of the tool invocation owning a child run."""
+
+    session_id: str | None
+    run_id: str
+    span_id: str
+
+    def __post_init__(self) -> None:
+        for value in (self.run_id, self.span_id):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("parent run/span identities must be non-empty")
+        if self.session_id is not None and not self.session_id.strip():
+            raise ValueError("parent session identity must be non-empty")
+
+
+@dataclass(frozen=True, slots=True)
 class AgentEventEnvelope:
     """Stable metadata shared by every best-effort observer event."""
 
@@ -1180,6 +1197,7 @@ class AgentEventEnvelope:
     duration_ms: float | None = None
     durable_event_id: str | None = None
     metadata: Mapping[str, JSONValue] = field(default_factory=dict)
+    run_parent: RunParent | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "metadata", _freeze_metadata(self.metadata))

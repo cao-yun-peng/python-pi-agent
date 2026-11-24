@@ -11,6 +11,9 @@ from .application.runtime import (
     SessionPoolPolicy,
 )
 from .application.builder import AgentRuntimeBuilder
+from .application.subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
+from .domain import RunParent
+from .ports import InvocationBindableTool, ToolInvocationScope
 from .context.compaction import ModelCompactionStrategy, TokenThresholdCompactionPolicy
 from .runtime.components import AgentComponents, CompactionComponents
 from .application.capability_catalog import (
@@ -236,6 +239,8 @@ from .tools.workspace.find import FindTool
 from .tools.workspace.grep import GrepTool
 
 __all__ = [
+    "RestrictedSubagentFactory", "SubagentProfile", "SubagentTool", "RunParent",
+    "InvocationBindableTool", "ToolInvocationScope",
     "SessionRecoveryWorker", "RecoveryWorkerSettings", "RecoveryPass", "RecoveryAttempt",
     "RegisteredRecoveryDispatcher", "RecoveryDispatchSettings", "RecoveryRuntimeFactory",
     "RecoveryDispatcher", "RecoveryOutcome", "RecoveryConfigurationError",

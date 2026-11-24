@@ -38,6 +38,56 @@ from pi_agent_py.observability.otel import OtelTelemetrySink
 
 
 class OtelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_child_runs_have_distinct_delegating_parents(self):
+        from pi_agent_py.api import (
+            AgentComponents, AgentRuntime, DeclaredSideEffectGate,
+            InMemorySessionStore, RestrictedSubagentFactory, SubagentTool,
+        )
+        provider = FakeProvider([
+            [ToolCall("a", "subagent", {"prompt": "one"}),
+             ToolCall("b", "subagent", {"prompt": "two"}), Finish("tool_calls")],
+            [Finish()], [Finish()], [Finish()],
+        ])
+        base = AgentComponents(provider, max_concurrent_tool_calls=2,
+            execution_gate=DeclaredSideEffectGate(allowed_side_effects=("read",)))
+        delegate = SubagentTool(RestrictedSubagentFactory(base))
+        async with AgentRuntime(base.replace(tools=(delegate,)), InMemorySessionStore(),
+            telemetry_sink=self.sink) as runtime:
+            await runtime.run("parent", "go")
+        spans = self.exporter.get_finished_spans()
+        children = [s for s in spans if s.name == "pi_agent.run" and s.attributes["pi_agent.session_id"] != "parent"]
+        tools = [s for s in spans if s.name == "pi_agent.tool"]
+        self.assertEqual(len(children), 2)
+        self.assertEqual({s.parent.span_id for s in children}, {s.context.span_id for s in tools})
+        self.assertEqual(len({s.context.trace_id for s in children + tools}), 1)
+
+    async def test_child_run_is_parented_to_delegating_tool_and_usage_is_not_doubled(self):
+        from pi_agent_py.api import (
+            AgentComponents, AgentProfile, AgentRuntime, DeclaredSideEffectGate,
+            InMemorySessionStore, RestrictedSubagentFactory, SubagentProfile, SubagentTool,
+        )
+        provider = FakeProvider([
+            [ToolCall("delegate", "subagent", {"prompt": "private child"}), Finish("tool_calls")],
+            [TokenUsage(2, 3, 5), Finish()], [TokenUsage(7, 11, 18), Finish()],
+        ])
+        base = AgentComponents(provider, execution_gate=DeclaredSideEffectGate(allowed_side_effects=("read",)))
+        selected = SubagentProfile(AgentProfile("worker"), allowed_side_effects=("none",))
+        delegate = SubagentTool(RestrictedSubagentFactory(base, profiles={"worker": selected}))
+        async with AgentRuntime(base.replace(tools=(delegate,)), InMemorySessionStore(),
+            telemetry_sink=self.sink) as runtime:
+            await runtime.run("parent", "private parent")
+        spans = self.exporter.get_finished_spans()
+        parent = next(s for s in spans if s.name == "pi_agent.run" and s.attributes["pi_agent.session_id"] == "parent")
+        child = next(s for s in spans if s.name == "pi_agent.run" and s.attributes["pi_agent.session_id"] != "parent")
+        tool = next(s for s in spans if s.name == "pi_agent.tool")
+        self.assertEqual(child.parent.span_id, tool.context.span_id)
+        self.assertEqual(child.context.trace_id, parent.context.trace_id)
+        self.assertNotIn("private", repr([dict(s.attributes) for s in spans]))
+        data = self.reader.get_metrics_data()
+        tokens = [p for resource in data.resource_metrics for scope in resource.scope_metrics
+            for metric in scope.metrics if metric.name == "pi_agent.tokens" for p in metric.data.data_points]
+        self.assertEqual({p.attributes["type"]: p.value for p in tokens}, {"input": 9, "output": 14})
+
     async def test_mcp_connection_and_request_spans_pair_without_remote_content(self):
         import asyncio
         import importlib.util

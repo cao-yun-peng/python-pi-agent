@@ -14,6 +14,7 @@
 | assistant tool_calls 已提交 | W.test_assistant_tool_checkpoint_does_not_reexecute_any_tool | 原工具不重跑，补偿后续轮 |
 | 多工具部分结果持久化 | W.test_tool_calls_and_partial_results_share_unknown_compensation | 完成结果保留，缺失结果有正确 ID/name/provenance，outcome=unknown |
 | Phase 3a 并发部分结果及失租 | R.test_concurrent_prefix_crash_and_lost_reply_preserve_recovery；R.test_concurrent_lease_loss_joins_running_and_queued_tools；W.test_concurrent_prefix_is_taken_over_without_reexecuting_any_tool | 有序前缀保留，未提交结果补 unknown；排队调用不派发、子任务退出、原工具不重跑 |
+| Part B 委派期间失租 | R.test_subagent_lease_loss_cancels_child_and_resume_does_not_reexecute | 子模型取消并清理，子会话不写父 Store；父保持可接管，缺失委派结果补 unknown，子不重跑 |
 | 最终 assistant 后、终态前 | W.test_final_assistant_recovers_without_inference | 原 Finish 语义保留，空 FakeProvider 无请求，Run completed |
 | steer 交付与完成竞争 | W.test_steering_and_later_follow_up_survive_recovery_runtime_close；R.test_accepted_follow_up_and_steer_are_not_double_delivered | steer 有 durable 交付/取消事实，无重复，后续 Run 保留队列 |
 | 接管后旧 Worker 写入 | W.test_late_old_epoch_owner_and_claim_writes_are_rejected；执行存储旧许可契约 | epoch、owner、claim 不符拒绝；无许可写拒绝 |
@@ -36,6 +37,7 @@
 | Redis 服务真实重启不回退 PG epoch | 同模块 test_real_redis_restart_preserves_pg_epoch_and_stops_old_worker：额外显式开关，核对专用 Docker 容器标签、名称、固定回环端口；关闭该测试服务持久化后重启，重连后验证 PG 仍拒绝 B，随后安全接管 |
 | 真实工具提交回包丢失 | 同模块 test_unknown_real_tool_commit_is_queried_without_tool_reexecution：PG 实际 COMMIT 后丢回复，查询回执，工具一次 |
 | Phase 3a 真实并发提交后中断 | test_postgres_runtime.test_concurrent_tool_prefix_survives_real_commit_interruption：两个工具均执行，PG 第一条结果实际提交后中断；同 Run 恢复只补后缀，预算连续且原工具不重跑 |
+| Part B 真实父委派结果提交后中断 | test_postgres_runtime.test_subagent_result_survives_real_parent_commit_interruption：子真实结果已由父 PG writer 提交，恢复保留摘要、父请求预算连续且子不重跑 |
 | 忙队头不阻塞其他 Session | 同模块 test_excluded_busy_head_does_not_starve_ready_session：SQL 在 LIMIT 前应用 exclude |
 | 十个相同 expected_version 写入仅一个成功 | [test_postgres_session_store.py](../../tests/test_postgres_session_store.py)::test_ten_independent_writers_only_one_same_version_succeeds |
 | PG claim、心跳与接管锁顺序 | [test_postgres_execution.py](../../tests/test_postgres_execution.py)::test_concurrent_claim_and_same_operation_are_serialized_in_pg；[test_redis_pg_heartbeat.py](../../tests/test_redis_pg_heartbeat.py)::test_redis_key_loss_does_not_bypass_pg_then_heartbeat_stops_old_worker |
