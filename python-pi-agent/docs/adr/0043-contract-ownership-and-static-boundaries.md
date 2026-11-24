@@ -25,3 +25,13 @@ ports 在 TYPE_CHECKING 中反向引用 providers/runtime 的模型策略 DTO，
 ## 验证
 
 test_architecture 在迁移前实际捕获 ports 的反向引用，迁移后通过；合成违规源码验证类型分支、局部/绝对/相对导入和精确例外。test_port_contracts 验证唯一身份、旧属性移除、get_type_hints 和原校验。模型重试/回退/取消、SessionSpec 冲突/取消、组件、生命周期与 API 用现有离线测试覆盖。示例 23、31 从正式包运行。同步教程 41、架构、学习路径、知识地图和上游映射。
+
+## 2026-11-24：对齐后续已接受的领域与运行契约
+
+ADR 0049 引入同层 execution_domain，ADR 0053 明确可注入系统时钟默认，ADR 0054 引入供应商无关的派发绑定辅助。旧护栏未跟进，产生 66 条记录（含模块和成员重复计数）：58 条执行领域依赖、4 条派发辅助、4 条默认时钟依赖。
+
+保留现有类型定义和导入路径。ports/runtime 可以消费 execution_domain；同时新增对 execution_domain、errors 的直接检查，确保其不能反向引用 ports、runtime、存储或供应商。domain 不能反向依赖 execution_domain。session/distributed_execution 可使用 providers.dispatch，lease_heartbeat/recovery 可使用 lease_clock，均是精确消费者例外，不放行整个 providers 或所有根模块。两个辅助模块自身也纳入检查，限制其包内依赖，防止通过允许的辅助入口引入上层或具体适配器。
+
+新增正例、反例和扫描覆盖回归先失败后通过。既有类型分支、局部导入、相对导入及具体供应商拒绝测试保持有效。该修正不迁移领域类型，不改变执行行为、API、日志格式或资源生命周期。
+
+本次验证：架构 7 项、执行契约 27 项、端口契约 3 项同步离线测试通过；教程 41 的正式包导入片段、示例 50 的检查点恢复与旧许可拒绝轨迹可运行。Ruff 与 strict mypy（85 个模块）通过，没有数据库连接、真实等待或付费模型调用。

@@ -1,4 +1,11 @@
-"""Immutable execution contracts, separate from model-visible session facts."""
+"""Run/checkpoint/grant contracts in the same domain layer as ``domain.py``.
+
+Foundational messages and session facts live in domain.py; this module adds
+execution identity, progress and write authority (ADR 0049). The split keeps
+independent session/execution logs distinct without creating another package.
+Dependencies point to foundational values and stable errors, never to ports,
+runtime, model providers or storage drivers.
+"""
 
 from __future__ import annotations
 

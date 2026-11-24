@@ -57,6 +57,10 @@ Definition 为上述值对象与 ports 协议；Provider 在此切片是纯转�
 
 工具执行结果未知时仍由现有尾部补偿处理，不自动重试外部副作用。旧 epoch 被拒绝只保护后续持久写入，不能撤销已经启动的工具。
 
+## 领域层与文件组织
+
+领域层与文件名的区别：domain.py 保存基础消息、工具、事件和会话值对象；execution_domain.py 保存依赖这些值的执行事实、许可、检查点与操作身份。二者同属领域层，拆成两个文件只组织代码，不会单凭文件位置改变 JSONL schema。Session sequence 与 Run revision、两份日志各自的语义是独立协议决定。基础 domain 不反向引用 execution_domain，以保留单向依赖。2026-11-24 的护栏同步见 ADR 0043 后续说明。
+
 ## 验证方式
 
 运行同步契约测试与示例 50；Ruff 和 strict mypy 覆盖新领域模块、纯状态机与端口。回归现有 Session replay、控制面和 Runtime 测试，确认旧六方法协议与 JSONL schema 未改。PG 事务、Redis 故障、真实双 Worker 和持久提交不确定性由后续集成步骤验收。
