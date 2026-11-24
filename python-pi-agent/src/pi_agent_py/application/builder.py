@@ -100,6 +100,7 @@ class AgentRuntimeBuilder:
         self._next_turn_hook: NextTurnHook | None = None
         self._system_prompt: str | None | object = _UNSET
         self._max_model_requests: int | None = None
+        self._max_concurrent_tool_calls: int | None = None
         self._session_pool_policy = SessionPoolPolicy()
         self._graceful_shutdown_seconds = 5.0
         self._used = False
@@ -319,6 +320,13 @@ class AgentRuntimeBuilder:
         self._max_model_requests = value
         return self
 
+    def with_max_concurrent_tool_calls(self, value: int) -> AgentRuntimeBuilder:
+        """Bound one tool batch; 1 preserves the serial lifecycle."""
+        if type(value) is not int or value <= 0:
+            raise ValueError("max_concurrent_tool_calls must be a positive integer")
+        self._max_concurrent_tool_calls = value
+        return self
+
     def with_session_pool(
         self,
         policy: SessionPoolPolicy,
@@ -532,6 +540,11 @@ class AgentRuntimeBuilder:
                 profile.max_model_requests
                 if self._max_model_requests is None
                 else self._max_model_requests
+            ),
+            max_concurrent_tool_calls=(
+                profile.max_concurrent_tool_calls
+                if self._max_concurrent_tool_calls is None
+                else self._max_concurrent_tool_calls
             ),
         )
 

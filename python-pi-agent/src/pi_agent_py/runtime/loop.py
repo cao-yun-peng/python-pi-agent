@@ -13,6 +13,9 @@ from uuid import uuid4
 
 from .components import AgentComponents
 from .middleware import _MiddlewareChain
+from .tool_scheduler import (
+    PreparedToolCall, RejectedToolCall, ToolEntry, execute_ordered_waves,
+)
 from ..domain import (
     AgentResult,
     ApprovalDecision,
@@ -666,98 +669,128 @@ class Agent:
         *,
         request_number: int,
     ) -> None:
+        if self._components.max_concurrent_tool_calls == 1:
+            # Preserve validation/approval/execution/commit interleaving exactly.
+            for call_index, call in enumerate(calls, start=1):
+                entry = await self._prepare_tool_call(call, request_number, call_index)
+                output = (
+                    entry.output if isinstance(entry, RejectedToolCall)
+                    else await self._execute_prepared_tool(entry)
+                )
+                await self._commit_tool_result(call, output)
+            return
+
+        entries = []
         for call_index, call in enumerate(calls, start=1):
-            if self._wiring.dispatch_gate is not None:
-                self._wiring.dispatch_gate()
-            tool = self._tools.get(call.name)
-            if tool is None:
-                self._emit(
-                    "tool_resolution_failed",
-                    "capability",
-                    tool_call_id=call.id,
-                    tool_name=call.name,
-                )
-                await self._commit_tool_result(
+            entries.append(await self._prepare_tool_call(call, request_number, call_index))
+            self._ensure_tool_dispatch_active()
+        await execute_ordered_waves(
+            entries,
+            concurrency=self._components.max_concurrent_tool_calls,
+            execute=self._execute_prepared_tool,
+            commit=self._commit_tool_result,
+            ensure_active=self._ensure_tool_dispatch_active,
+        )
+
+    def _ensure_tool_dispatch_active(self) -> None:
+        if self._wiring.dispatch_gate is not None:
+            self._wiring.dispatch_gate()
+
+    async def _prepare_tool_call(
+        self, call: ToolCall, request_number: int, call_index: int,
+    ) -> ToolEntry:
+        if self._wiring.dispatch_gate is not None:
+            self._wiring.dispatch_gate()
+        tool = self._tools.get(call.name)
+        if tool is None:
+            self._emit(
+                "tool_resolution_failed",
+                "capability",
+                tool_call_id=call.id,
+                tool_name=call.name,
+            )
+            return RejectedToolCall(
+                call,
+                ToolOutput(
+                    content=f'Tool "{call.name}" is not available.',
+                    is_error=True,
+                ),
+            )
+
+        try:
+            validate: Callable[[Mapping[str, JSONValue], JSONObject], object] = (
+                self._components.schema_validator.validate
+            )
+            validation_result = validate(
+                deepcopy(tool.definition.input_schema), deepcopy(call.arguments)
+            )
+            if validation_result is not None:
+                if inspect.iscoroutine(validation_result):
+                    validation_result.close()
+                raise TypeError("schema validator must return None synchronously")
+        except ToolValidationError as error:
+            self._emit(
+                "tool_validation_failed",
+                "capability",
+                tool_call_id=call.id,
+                tool_name=call.name,
+                violations=error.violations,
+            )
+            return RejectedToolCall(
+                call,
+                ToolOutput(
+                    content=f"Tool arguments are invalid: {error}",
+                    is_error=True,
+                ),
+            )
+        except AgentError:
+            raise
+        except Exception as error:
+            raise InternalError("tool schema validator failed") from error
+
+        context = _tool_execution_context(
+            call,
+            tool.definition,
+            request_number=request_number,
+            call_index=call_index,
+            session_id=self._session_id,
+            run_id=self._active_run_id,
+            turn_id=self._active_turn_id,
+        )
+        if tool.definition.requires_approval:
+            decision = await self._review_tool_call(context)
+            if not decision.approved:
+                return RejectedToolCall(
                     call,
                     ToolOutput(
-                        content=f'Tool "{call.name}" is not available.',
+                        content="Tool call was denied by the approval policy.",
                         is_error=True,
                     ),
                 )
-                continue
-
-            try:
-                validate: Callable[[Mapping[str, JSONValue], JSONObject], object] = (
-                    self._components.schema_validator.validate
-                )
-                validation_result = validate(
-                    deepcopy(tool.definition.input_schema), deepcopy(call.arguments)
-                )
-                if validation_result is not None:
-                    if inspect.iscoroutine(validation_result):
-                        validation_result.close()
-                    raise TypeError("schema validator must return None synchronously")
-            except ToolValidationError as error:
-                self._emit(
-                    "tool_validation_failed",
-                    "capability",
-                    tool_call_id=call.id,
-                    tool_name=call.name,
-                    violations=error.violations,
-                )
-                await self._commit_tool_result(
-                    call,
-                    ToolOutput(
-                        content=f"Tool arguments are invalid: {error}",
-                        is_error=True,
-                    ),
-                )
-                continue
-            except AgentError:
-                raise
-            except Exception as error:
-                raise InternalError("tool schema validator failed") from error
-
             context = _tool_execution_context(
                 call,
                 tool.definition,
                 request_number=request_number,
                 call_index=call_index,
                 session_id=self._session_id,
+                approval=decision,
                 run_id=self._active_run_id,
                 turn_id=self._active_turn_id,
             )
-            if tool.definition.requires_approval:
-                decision = await self._review_tool_call(context)
-                if not decision.approved:
-                    await self._commit_tool_result(
-                        call,
-                        ToolOutput(
-                            content="Tool call was denied by the approval policy.",
-                            is_error=True,
-                        ),
-                    )
-                    continue
-                context = _tool_execution_context(
-                    call,
-                    tool.definition,
-                    request_number=request_number,
-                    call_index=call_index,
-                    session_id=self._session_id,
-                    approval=decision,
-                    run_id=self._active_run_id,
-                    turn_id=self._active_turn_id,
-                )
 
-            execution = deepcopy(context)
-            output, outcome = await self._run_tool(tool, context)
-            output = await self._middleware.transform(
-                ToolResultContext(
-                    execution, outcome, self._active_run_id, self._active_turn_id
-                ),
-                output,
-            )
-            await self._commit_tool_result(call, output)
+        return PreparedToolCall(
+            call, tool, context, tool.definition.side_effects in ("none", "read"),
+        )
+
+    async def _execute_prepared_tool(self, entry: PreparedToolCall) -> ToolOutput:
+        execution = deepcopy(entry.context)
+        output, outcome = await self._run_tool(entry.tool, entry.context)
+        return await self._middleware.transform(
+            ToolResultContext(
+                execution, outcome, self._active_run_id, self._active_turn_id,
+            ),
+            output,
+        )
 
     async def _review_tool_call(
         self,

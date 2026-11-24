@@ -56,6 +56,7 @@ class _ComponentChanges(TypedDict, total=False):
     system_prompt: str | None
     prompt_spec: SystemPromptSpec | None
     max_model_requests: int
+    max_concurrent_tool_calls: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +75,7 @@ class AgentComponents:
     middleware: tuple[Middleware, ...] = ()
     schema_validator: SchemaValidator = field(default_factory=SubsetSchemaValidator)
     prompt_spec: SystemPromptSpec | None = None
+    max_concurrent_tool_calls: int = 1
 
     def __post_init__(self) -> None:
         if self.prompt_spec is not None:
@@ -83,6 +85,8 @@ class AgentComponents:
                 raise ConfigurationError("system_prompt and prompt_spec are mutually exclusive")
         if type(self.max_model_requests) is not int or self.max_model_requests <= 0:
             raise ValueError("max_model_requests must be a positive integer")
+        if type(self.max_concurrent_tool_calls) is not int or self.max_concurrent_tool_calls <= 0:
+            raise ValueError("max_concurrent_tool_calls must be a positive integer")
         tools = tuple(self.tools)
         object.__setattr__(self, "tools", tools)
         counts = Counter(tool.definition.name for tool in tools)

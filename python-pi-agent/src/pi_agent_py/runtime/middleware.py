@@ -27,7 +27,10 @@ T = TypeVar("T", ContextPlan, ToolOutput)
 
 @dataclass(frozen=True, slots=True)
 class Middleware:
-    """Explicit stage implementations; resource ownership stays with the creator."""
+    """Explicit stages; the creator owns resources and hook reentrancy.
+
+    Concurrent read calls share hook instances, but not per-call chain state.
+    """
 
     name: str
     provider_request: ProviderRequestHook | None = None

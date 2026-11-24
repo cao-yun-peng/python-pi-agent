@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+工具并发波次（ADR 0058）是 Python loop 的显式可选调度能力，默认仍逐调用串行。Definition=配置和准备条目，Provider=有序波次调度器，Consumer=同一 Agent loop，Lifecycle=批次 TaskGroup/Semaphore 与原资源 owner，Evidence=确定性事件轨迹、保序提交、失租/中断/接管契约测试。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有工具/Session 概念映射，不声称上游提供同名波次或分布式恢复 API；DeepSeek Harness 对照显式能力接缝和可重放证据。省略路径锁、外部效果去重与自动工具重放。见[教程 55](../tutorials/55-concurrent-tool-waves.md)。
+
 存储布局（ADR 0057）仅调整 Python 模块归组：共享规则留在 storage，PG 实现进入 postgres 子包，删除旧入口。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 Session 历史概念与既有映射，不增加上游 API 等价承诺；DeepSeek Harness 对照能力边界与单份可复用规则。此次不新增存储能力或生产复杂度。
 
 统一环境与 benchmark（ADR 0056）属于本项目应用/开发工具，不新增固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的分布式 API 映射；沿用 `packages/coding-agent/src/core/agent-session.ts::AgentSession` 职责与本项目正式 loop。DeepSeek Harness 对照显式能力接缝和版本化执行证据：Definition=设置/报告格式、Provider=Fake/PG/Redis、Consumer=正式 Worker、Lifecycle=独立资源与随机 schema 清理、Evidence=故障样本与统计。首版省略生产 HA、真实模型性能/成本和多进程负载发生器；见教程 54、示例 57。

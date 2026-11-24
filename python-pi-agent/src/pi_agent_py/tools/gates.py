@@ -14,6 +14,8 @@ class DeclaredSideEffectGate:
 
     This class is intentionally named a gate: it trusts tool declarations and
     does not isolate Python handlers from the host process.
+    Policy sets are immutable and execute has only per-call state; underlying
+    tools remain responsible for reentrancy when concurrent reads are enabled.
     """
 
     def __init__(

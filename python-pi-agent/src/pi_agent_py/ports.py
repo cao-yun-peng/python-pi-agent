@@ -228,7 +228,11 @@ class ProviderRequestHook(Protocol):
 
 
 class ToolResultHook(Protocol):
-    """Transform the executed result before its durable commit."""
+    """Transform before durable commit; shared hooks must support concurrent calls.
+
+    With tool concurrency > 1, chains for different read calls may interleave.
+    Within each call, middleware priority order remains stable.
+    """
 
     async def transform(self, context: ToolResultContext, output: ToolOutput) -> ToolOutput:
         ...
@@ -498,7 +502,12 @@ class SchemaValidator(Protocol):
 
 
 class Tool(Protocol):
-    """A validated, cancellable capability callable by the model."""
+    """A validated, cancellable capability callable by the model.
+
+    When tool concurrency > 1, none/read implementations must be reentrant,
+    including multiple calls to the same instance. Declarations are trusted;
+    they neither provide isolation nor authorize automatic replay.
+    """
 
     @property
     def definition(self) -> ToolDefinition:
@@ -515,7 +524,11 @@ class Tool(Protocol):
 
 
 class ToolExecutionGate(Protocol):
-    """Applies in-process policy before dispatching a validated tool call."""
+    """Applies in-process policy before dispatching a validated tool call.
+
+    Shared implementations must support concurrent none/read dispatch when the
+    application opts into tool concurrency. This is not OS isolation.
+    """
 
     async def execute(
         self,

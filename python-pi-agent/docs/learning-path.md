@@ -1,5 +1,7 @@
 # Learning Path
 
+并发工具练习：完成工具循环、Middleware 和 Phase 1 writer/lease/recovery 后阅读[第 55 章](../tutorials/55-concurrent-tool-waves.md)，运行示例 58 的 1、3、3 加 abort 三种模式。比较执行完成与提交顺序，证明 read/write/read 因果与未提交尾部 unknown；解释子任务取消和异常组为何需要专门归一化。使用同一配置入口进入 Phase 4，独立记录批次耗时和 P95，不以示例轨迹推断加速倍数。
+
 存储导航：阅读 [storage/README](../src/pi_agent_py/storage/README.md)，区分会话、执行日志、租约与请求记录四种能力；沿共享纯规则 → Memory/JSONL → postgres/session 与 execution → Redis 协调的顺序阅读。迁移命令统一使用 storage.postgres.cli，旧模块已删除；说明见 [ADR 0057](adr/0057-storage-backend-layout.md)。
 
 环境与测量练习：阅读[第 54 章](../tutorials/54-distributed-dev-benchmark.md)，用同一 Python 入口运行 verify，再从干净提交运行 benchmark。对照[测量方法](benchmarks/recovery-methodology.md)解释 p99 的样本量、冲突率分母、恢复起止点与 TTL 边界；改变池大小/并发/轮询并保留带版本的 JSON，先核验正确性再比较性能。

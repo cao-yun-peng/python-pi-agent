@@ -72,6 +72,7 @@ class DistributedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         tools=(),
         compaction=None,
         resolver_factory=None,
+        concurrency=1,
     ):
         builder = (
             AgentRuntimeBuilder()
@@ -80,6 +81,7 @@ class DistributedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             .with_event_sink(self.events)
             .with_tools(tools)
             .with_max_model_requests(max_requests)
+            .with_max_concurrent_tool_calls(concurrency)
             .with_graceful_shutdown(0)
             .with_distributed_execution(
                 self.store,
@@ -496,6 +498,77 @@ class DistributedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             [(m.tool_call_id, m.is_error) for m in results], [("a", False), ("b", True)]
         )
         self.assertEqual(results[0].content, "already committed")
+
+    async def test_concurrent_prefix_crash_and_lost_reply_preserve_recovery(self):
+        for lost_reply in (False, True):
+            sid = "concurrent-" + str(lost_reply)
+            started = []
+            both = asyncio.Event()
+
+            async def execute(arguments, context):
+                started.append(context.call.id)
+                if len(started) == 2:
+                    both.set()
+                await both.wait()
+                return ToolOutput(context.call.id)
+
+            tool = FunctionTool(ToolDefinition("do", "do", {"type": "object"}), execute)
+            self.store.fail_after_tool = not lost_reply
+            self.store.unknown_after_tool = lost_reply
+            first = FakeProvider([
+                [ToolCall("z", "do", {}), ToolCall("a", "do", {}), Finish("tool_calls")],
+                [TextDelta("done"), Finish()],
+            ])
+            session = await (await self.runtime(first, tools=(tool,), concurrency=2)).open_session(sid)
+            handle = await session.submit("hello")
+            await handle.events().aclose()
+            if lost_reply:
+                result = await handle.result()
+                self.assertEqual([m.is_error for m in result.messages if m.role == "tool"], [False, False])
+            else:
+                with self.assertRaises(SessionStorageError):
+                    await handle.result()
+                checkpoint = (await self.store.load_execution(sid, handle.run_id)).checkpoint
+                self.assertEqual(checkpoint.unresolved_tool_ids, ("a",))
+                second = FakeProvider([[TextDelta("recovered"), Finish()]])
+                resumed = await (await self.runtime(second, tools=(tool,), concurrency=2)).open_session(sid)
+                result = await resumed.resume(handle.run_id)
+                outputs = [m for m in result.messages if m.role == "tool"]
+                self.assertEqual([(m.tool_call_id, m.is_error) for m in outputs], [("z", False), ("a", True)])
+                self.assertEqual(outputs[1].structured_content["outcome"], "unknown")
+                self.assertEqual(second.request_contexts[0].request_number, 2)
+            self.assertEqual(started, ["z", "a"])
+            self.assertEqual((await self.store.load_execution(sid, handle.run_id)).state, "completed")
+
+    async def test_concurrent_lease_loss_joins_running_and_queued_tools(self):
+        started, cleaned = [], []
+
+        async def execute(arguments, context):
+            started.append(context.call.id)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaned.append(context.call.id)
+
+        tool = FunctionTool(ToolDefinition("do", "do", {"type": "object"}), execute)
+        first = FakeProvider([[*(ToolCall(n, "do", {}) for n in "abc"), Finish("tool_calls")]])
+        session = await (await self.runtime(first, tools=(tool,), concurrency=2)).open_session("s")
+        handle = await session.submit("hello")
+        await handle.events().aclose()
+        await pump_until(lambda: len(started) == 2 and self.clock.pending_sleeps == 1)
+        self.leases.clear()
+        self.clock.advance(10)
+        with self.assertRaises(LeaseLostError):
+            await handle.result()
+        self.assertEqual(started, ["a", "b"])
+        self.assertCountEqual(cleaned, started)
+        self.assertEqual((await self.store.load_execution("s", handle.run_id)).state, "running")
+        self.assertFalse(any(t.get_name().startswith("tool-call:") for t in asyncio.all_tasks()))
+        second = FakeProvider([[TextDelta("recovered"), Finish()]])
+        resumed = await (await self.runtime(second, tools=(tool,), concurrency=2)).open_session("s")
+        result = await resumed.resume(handle.run_id)
+        self.assertEqual(started, ["a", "b"])
+        self.assertEqual([m.structured_content["outcome"] for m in result.messages if m.role == "tool"], ["unknown"] * 3)
 
     async def test_owned_resources_close_after_work_heartbeats_and_grants(self):
         closed = []

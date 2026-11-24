@@ -1,5 +1,13 @@
 # Architecture
 
+## 工具并发波次 ADR 0058
+
+Components/Profile/Builder 显式配置 `max_concurrent_tool_calls`，默认 1 保留逐调用生命周期；SessionSpec 按值比较。N>1 顺序预检和审批，`runtime/tool_scheduler.py` 将连续 none/read 归为只读波次，write/external、未知声明和预检失败为单条边界。TaskGroup 拥有任务，Semaphore 同时限制执行与结果 Middleware；Tool/Gate/Hook 必须可重入。
+
+父协程在 TaskGroup 内按声明位置逐条通过原 committer 提交；可持久化已完成前缀，后续屏障须等待整波提交成功。单工具业务失败仍生成错误结果；取消、失租和存储错误取消并等待全部任务，异常组归一化保留可恢复错误分类。任务退出后才释放租约/工具资源。
+
+消息与 checkpoint 仍通过 `CommitToolResults + AppendExecutionMessages` 原子更新；不修改 schema、epoch fencing 或 unknown 恢复。未提交的内存结果不是事实，不自动重跑。应用恢复规格版本需包含 N。当前提供 1 vs N 配置与执行轨迹，P95 压测另属 Phase 4。见 [ADR 0058](adr/0058-ordered-concurrent-tool-waves.md)、[教程 55](../tutorials/55-concurrent-tool-waves.md)和[开发规格](design/phase-3a-concurrent-tool-scheduling.md)。
+
 ## 存储后端归组 ADR 0057
 
 storage/ 保留共享格式、纯状态机与写入协调；PostgreSQL 的 Session/执行适配器、驱动、迁移器、CLI 和 SQL 归入 storage/postgres/。Memory、JSONL、内存租约与 Redis 租约保持单文件，各能力仍由原端口定义。
@@ -97,7 +105,7 @@ domain.py <- ports.py <- runtime/ <- application/ <- apps
 - `ports.py` 定义核心运行时所需能力，不提供供应商实现。
 - `api.py` 是下游应用和扩展的稳定导入入口。`__all__` 显式声明组装入口、能力端口、领域类型、事件与错误。它直接导出定义模块中的对象，根包为已有调用提供兼容导入。
 - `runtime/middleware.py` 定义 Middleware 和两阶段顺序链：ContextStrategy → provider_request → Session 插件；执行工具 → tool_result → durable 提交。请求失败抛 MiddlewareError，结果处理失败提交固定 unknown 错误，取消继续传播；压缩摘要不经过请求链。
-- `runtime/loop.py` 执行单次 Agent run，消费模型流、提交消息、执行顺序工具调用并发布 run 事件。
+- `runtime/loop.py` 执行单次 Agent run，消费模型流、提交消息，通过 tool_scheduler 执行可选并发波次并发布 run 事件；默认逐调用串行。
 - `runtime/session.py` 管理单个 Session 的组件、插件 lease、历史恢复与 run 装配。它通过 `storage/_writer.py` 逐消息写入 `SessionStore`。
 - `runtime/control.py` 独占 FIFO 队列、活跃任务和 idle 状态，负责 steer、follow-up、取消、durable claim 和恢复。Session 向它提供 run 执行与插件终态回调。
 - `runtime/run_handle.py` 提供单个排队 run 的身份、事件流、结果等待和定向取消。结果等待者取消或关闭事件流不会自动取消 run。

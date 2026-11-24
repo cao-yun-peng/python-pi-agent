@@ -56,6 +56,7 @@ class AgentProfile:
     middleware_factories: tuple[Callable[[], Middleware], ...] = ()
     schema_validator_factory: Callable[[], SchemaValidator] | None = None
     prompt_spec: SystemPromptSpec | None = None
+    max_concurrent_tool_calls: int = 1
 
     def __post_init__(self) -> None:
         if self.prompt_spec is not None:
@@ -69,6 +70,8 @@ class AgentProfile:
             raise ValueError("profile system_prompt must not be empty")
         if self.max_model_requests <= 0:
             raise ValueError("profile max_model_requests must be greater than zero")
+        if type(self.max_concurrent_tool_calls) is not int or self.max_concurrent_tool_calls <= 0:
+            raise ValueError("max_concurrent_tool_calls must be a positive integer")
         if (
             self.compaction_policy_factory is not None
             and self.compaction_strategy_factory is None
@@ -110,6 +113,7 @@ class AgentProfile:
             system_prompt=self.system_prompt,
             prompt_spec=self.prompt_spec,
             max_model_requests=self.max_model_requests,
+            max_concurrent_tool_calls=self.max_concurrent_tool_calls,
         )
 
 

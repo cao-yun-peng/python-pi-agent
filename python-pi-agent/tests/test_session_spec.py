@@ -289,6 +289,7 @@ class SessionSpecTests(unittest.IsolatedAsyncioTestCase):
             "system_prompt": "changed",
             "prompt_spec": SystemPromptSpec("Changed"),
             "max_model_requests": 2,
+            "max_concurrent_tool_calls": 2,
         }
         self.assertEqual(
             set(changes), {field.name for field in fields(AgentComponents)}

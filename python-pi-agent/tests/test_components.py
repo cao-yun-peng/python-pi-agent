@@ -29,6 +29,16 @@ async def _echo(arguments: JSONObject, context: ToolExecutionContext) -> ToolOut
 
 
 class AgentComponentsTests(unittest.IsolatedAsyncioTestCase):
+    def test_tool_concurrency_configuration_and_replacements(self) -> None:
+        components = AgentComponents(FakeProvider([]))
+        self.assertEqual(components.max_concurrent_tool_calls, 1)
+        self.assertEqual(components.replace(max_concurrent_tool_calls=3).max_concurrent_tool_calls, 3)
+        for value in (0, -1, True, False, 1.5, "2", None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "positive integer"):
+                components.replace(max_concurrent_tool_calls=value)
+            with self.assertRaisesRegex(ValueError, "positive integer"):
+                AgentProfile("invalid", max_concurrent_tool_calls=value)
+
     def test_components_freeze_tools_and_validate_replacements(self) -> None:
         provider = FakeProvider([])
         tool = FunctionTool(ToolDefinition("echo", "Echo", {"type": "object"}), _echo)

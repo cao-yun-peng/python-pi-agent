@@ -13,6 +13,7 @@ from pi_agent_py.api import (
     RedisLeaseManager,
     RedisLeaseSettings,
     CommitAssistant,
+    CommitToolResults,
     FunctionTool,
     ToolDefinition,
     ToolOutput,
@@ -27,6 +28,8 @@ from test_redis_lease import REDIS_URL, redis_client
 
 class CrashAfterAssistant:
     """Lose execution after PG has really committed an assistant checkpoint."""
+
+    command_type = CommitAssistant
 
     def __init__(self, store):
         self.store = store
@@ -44,7 +47,7 @@ class CrashAfterAssistant:
                 receipt = await original.commit_step(
                     operation, command, mutations, **kwargs
                 )
-                if outer.crash and isinstance(command, CommitAssistant):
+                if outer.crash and isinstance(command, outer.command_type):
                     outer.crash = False
                     raise SessionStorageError(
                         "simulated process interruption after commit"
@@ -52,6 +55,12 @@ class CrashAfterAssistant:
                 return receipt
 
         return Writer()
+
+
+class CrashAfterTool(CrashAfterAssistant):
+    """Interrupt after a real tool-result prefix is atomically committed."""
+
+    command_type = CommitToolResults
 
 
 @unittest.skipUnless(_DSN and REDIS_URL, "set explicit Redis and PG test endpoints")
@@ -80,13 +89,15 @@ class PostgresRuntimeTests(PostgresFixture, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.clock.pending_timeouts, 0)
 
     async def runtime(
-        self, provider, *, execution=None, tools=(), summary=None, system_prompt=None
+        self, provider, *, execution=None, tools=(), summary=None, system_prompt=None,
+        concurrency=1,
     ):
         builder = (
             AgentRuntimeBuilder()
             .with_provider(provider)
             .with_session_store(self.store)
             .with_tools(tools)
+            .with_max_concurrent_tool_calls(concurrency)
             .with_system_prompt(system_prompt)
             .with_graceful_shutdown(0)
             .with_distributed_execution(
@@ -111,6 +122,39 @@ class PostgresRuntimeTests(PostgresFixture, unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SessionStorageError):
             await handle.result()
         return handle.run_id
+
+    async def test_concurrent_tool_prefix_survives_real_commit_interruption(self):
+        started = []
+        both = asyncio.Event()
+
+        async def execute(arguments, context):
+            started.append(context.call.id)
+            if len(started) == 2:
+                both.set()
+            await both.wait()
+            return ToolOutput(context.call.id)
+
+        tool = FunctionTool(ToolDefinition("do", "do", {"type": "object"}), execute)
+        first = FakeProvider([[ToolCall("z", "do", {}), ToolCall("a", "do", {}), Finish("tool_calls")]])
+        session = await (await self.runtime(first, execution=CrashAfterTool(self.execution),
+            tools=(tool,), concurrency=2)).open_session("s")
+        handle = await session.submit("hello")
+        await handle.events().aclose()
+        with self.assertRaises(SessionStorageError):
+            await handle.result()
+        record = await self.execution.load_execution("s", handle.run_id)
+        self.assertEqual(record.state, "running")
+        self.assertEqual(record.checkpoint.unresolved_tool_ids, ("a",))
+        second = FakeProvider([[TextDelta("recovered"), Finish()]])
+        resumed = await (await self.runtime(second, tools=(tool,), concurrency=2)).open_session("s")
+        result = await resumed.resume(handle.run_id)
+        outputs = [m for m in result.messages if m.role == "tool"]
+        self.assertEqual([(m.tool_call_id, m.is_error) for m in outputs], [("z", False), ("a", True)])
+        self.assertEqual(outputs[1].structured_content["outcome"], "unknown")
+        self.assertEqual(started, ["z", "a"])
+        self.assertEqual(second.request_contexts[0].request_number, 2)
+        record = await self.execution.load_execution("s", handle.run_id)
+        self.assertEqual((record.state, record.attempt, record.checkpoint.dispatches), ("completed", 2, 2))
 
     async def test_final_assistant_survives_reopen_without_another_model_request(self):
         rid = await self.submit_interrupted(

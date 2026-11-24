@@ -56,6 +56,7 @@ class RecoveryWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.providers = {}
         self.runtimes, self.workers = [], []
         self.tools = ()
+        self.tool_concurrency = 1
         self.factory_calls = []
 
     async def asyncTearDown(self):
@@ -95,6 +96,7 @@ class RecoveryWorkerTests(unittest.IsolatedAsyncioTestCase):
             )
             .with_session_store(self.store)
             .with_tools(self.tools)
+            .with_max_concurrent_tool_calls(self.tool_concurrency)
             .with_event_sink(self.events)
             .with_graceful_shutdown(0)
             .with_distributed_execution(
@@ -318,6 +320,33 @@ class RecoveryWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.store.load_execution("s", rid)).checkpoint.dispatches, 2
         )
+
+    async def test_concurrent_prefix_is_taken_over_without_reexecuting_any_tool(self):
+        self.tool_concurrency = 2
+        calls = []
+        both = asyncio.Event()
+
+        async def execute(arguments, context):
+            calls.append(context.call.id)
+            if len(calls) == 2:
+                both.set()
+            await both.wait()
+            return ToolOutput(context.call.id)
+
+        self.tools = (FunctionTool(ToolDefinition("do", "do", {"type": "object"}), execute),)
+        self.store.fail_after_tool = True
+        rid = await self.interrupted(FakeProvider([
+            [ToolCall("z", "do", {}), ToolCall("a", "do", {}), Finish("tool_calls")],
+        ]))
+        self.assertEqual(calls, ["z", "a"])
+        report = await self.worker("new-owner").run_once()
+        self.assertEqual(report.attempts[0].status, "completed")
+        self.assertEqual(calls, ["z", "a"])
+        outputs = [m for m in (await self.store.load("s")).messages if m.role == "tool"]
+        self.assertEqual([(m.tool_call_id, m.is_error) for m in outputs], [("z", False), ("a", True)])
+        self.assertEqual(outputs[1].structured_content["outcome"], "unknown")
+        record = await self.store.load_execution("s", rid)
+        self.assertEqual((record.state, record.attempt, record.checkpoint.dispatches), ("completed", 2, 2))
 
     async def test_tool_calls_and_partial_results_share_unknown_compensation(self):
         calls = []
