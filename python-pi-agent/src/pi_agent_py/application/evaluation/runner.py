@@ -31,6 +31,7 @@ from ..profiles import coding_profile
 from .tasks import CodingTask, TaskEnvironment, RestorableTaskEnvironment
 from .policy import EvaluationPolicy, LimitedProvider, SharedRequestLimiter
 from .workflow import AssertionVerifier, BudgetFeedback, ContainerFileTool
+from .workspace import ManagedTaskEnvironment, TaskEnvironmentLostError, WorkspaceProvider
 from .d_trial import (
     CHILD_INSTRUCTION, PARENT_INSTRUCTION, SETTINGS, TreeBudgetFeedback,
     TreeBudgetProvider, TreeRequestBudget, trial_metrics,
@@ -60,6 +61,9 @@ Do not change existing tests or repository configuration to make them pass.
 After verify accepts the patch, run relevant existing tests, inspect git diff,
 and finish. If you change code again, verify again. Report verification honestly;
 without accepted verify evidence your completion is recorded as unverified.
+Verification runs in disposable containers restored from your code patch and the
+fixed image. A timeout returns diagnostics and preserves your working container;
+inspect the feedback and revise your approach before deciding to run it again.
 Budget feedback is attached to each request. Reserve the final requests for
 verification and your final answer; do not discard a useful patch as cleanup.
 """
@@ -93,6 +97,9 @@ async def run_task(
         if not (resume_from / "session.jsonl").is_file() or not (resume_from / "patch.diff").is_file():
             raise ValueError("resume requires a complete session/workspace checkpoint")
         shutil.copyfile(resume_from / "session.jsonl", output / "session.jsonl")
+    workspace = ManagedTaskEnvironment(environment, output)
+    environment = workspace
+    provider = WorkspaceProvider(provider, workspace)
     sink = InMemoryEventSink()
     attempt_sink = InMemoryEventSink()
     report: dict[str, object] = {
@@ -122,12 +129,14 @@ async def run_task(
             if resume_from is not None and isinstance(environment, RestorableTaskEnvironment):
                 await environment.restore_patch((resume_from / "patch.diff").read_text(encoding="utf-8"))
             phase = "runtime"
-            verifier = AssertionVerifier(environment, environment_factory, task, str(report['image_id']))
+            verifier = AssertionVerifier(environment, environment_factory, task, str(report['image_id']),
+                timeout_seconds=policy.verification_timeout_seconds if policy else 60,
+                on_cleanup_failure=workspace.invalidate)
             feedback: ProviderRequestHook = BudgetFeedback(max_requests, timeout_seconds, deadline=started + timeout_seconds,
                 used_requests=max(0, policy.max_requests - max_requests) if policy else 0, verifier=verifier)
             if tree_budget is not None:
                 feedback = TreeBudgetFeedback(tree_budget, task.instance_id, started + timeout_seconds, verifier)
-            effective_provider = provider
+            effective_provider: ModelProvider = provider
             if policy is not None:
                 physical = RecordingModelProvider(provider, FileModelRequestStore(output / "physical-requests"), target)
                 effective_provider = ResilientModelRuntime(
@@ -138,7 +147,8 @@ async def run_task(
                     max_total_attempts=policy.retry_attempts, max_elapsed_seconds=policy.retry_elapsed_seconds,
                     event_sink=attempt_sink,
                 )
-            recorder: ModelProvider = RecordingModelProvider(effective_provider, FileModelRequestStore(output / "requests"), target)
+            recorder: ModelProvider = WorkspaceProvider(
+                RecordingModelProvider(effective_provider, FileModelRequestStore(output / "requests"), target), workspace)
             tools = (BashTool(environment), ContainerFileTool(environment, 'read'),
                      ContainerFileTool(environment, 'edit'), verifier)
             gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
@@ -193,6 +203,9 @@ async def run_task(
     except AgentLoopLimitError as error:
         report["status"] = "request_limit"
         report["error_type"] = type(error).__name__
+    except TaskEnvironmentLostError as error:
+        report['status'] = 'environment_lost'
+        report['error_type'] = type(error).__name__
     except Exception as error:
         report["status"] = "infrastructure_error" if phase == "environment" else "runtime_error"
         # Do not copy arbitrary provider/transport exception text into reports.
@@ -221,8 +234,12 @@ async def run_task(
                         (output / "checkpoint.json").write_text(json.dumps(checkpoint), encoding="utf-8")
                 except Exception as error:
                     report["patch_error_type"] = type(error).__name__
-                    if report["status"] not in {"timeout", "cancelled"}:
+                    if isinstance(error, TaskEnvironmentLostError) and report['status'] not in {'timeout', 'cancelled'}:
+                        report['status'] = 'environment_lost'
+                    elif report["status"] not in {"timeout", "cancelled", "environment_lost"}:
                         report["status"] = "infrastructure_error"
+                    report['last_known_patch_sha256'] = workspace.last_patch_sha256
+                    report['last_known_patch_may_be_stale'] = True
         finally:
             try:
                 await environment.close()

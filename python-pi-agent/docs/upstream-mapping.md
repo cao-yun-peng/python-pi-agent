@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+评测超时恢复（ADR 0060）沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有工具结果、Shell executor 与小循环概念，以及 DeepSeek Harness 的显式能力接缝。Definition=原 ShellRunResult/ToolOutput + 可选 TaskEnvironmentHealth，Provider=Docker supervisor/临时验证环境，Consumer=正式评测 Runtime/派发包装器，Lifecycle=调用拥有监督进程组和临时容器、取消后 join，Evidence=fake clock/FakeProvider/显式真实 Docker 示例。此次不宣称上游存在同名隔离、租约或 exactly-once API；不添加自引用等特定错误规则，不修改主循环。省略容器逃逸防御、后台任务持久管理、全文件系统快照和服务端预算硬限额。
+
 千问平台适配沿用既有固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 Provider/模型注册与 Chat wire 概念映射，不新增上游符号或版本断言。Definition=既有 ModelProvider/消息/事件，Provider=QianwenProvider，Consumer=默认 Catalog/Builder/原 loop，Lifecycle=显式构造/幂等关闭/取消，Evidence=MockTransport 工具续轮与错误测试。DeepSeek Harness 对照显式能力接缝，省略自动目录发现、多模态、密文思考与专属 API。参见[教程 57](../tutorials/57-qianwen-provider.md)；既有具体上游符号映射继续适用。
 
 受限子会话（ADR 0059）复用本项目原 Tool、Profile、SessionSpec、Session 和 OTel 适配器。Definition=委派 Profile/固定副作用/调用 scope/RunParent，Provider=受限 child Runtime，Consumer=普通父工具调用，Lifecycle=调用绑定、借用共享端口、abort/join/关闭子 Runtime，Evidence=FakeProvider、权限/深度/取消、PG 父提交恢复与 Span/计数测试。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有小核心和 Session 概念映射，不新增上游同名 API 承诺；DeepSeek Harness 对照显式接缝与可重放证据，省略独立子任务恢复、树预算与外部效果去重。见[教程 56](../tutorials/56-restricted-subagents.md)。

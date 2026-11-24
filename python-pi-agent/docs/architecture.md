@@ -1,5 +1,13 @@
 # Architecture
 
+## 评测超时、验证隔离与派发停止 ADR 0060
+
+评测 Docker adapter 在容器内启动独立监督器：Bash 子进程组有单调时钟期限，TERM/KILL 与有界输出尾部；结构化超时转为原 ShellRunResult，不销毁工作区。监督器、传输或清理无法确认时关闭自有容器，取消也等待清理。进程组机制不承诺约束故意脱离进程组的对抗程序，enforcement 仍为 partial。
+
+AssertionVerifier 导出当前补丁，依次拥有原始和恢复补丁的临时环境，核对 image ID；验证结束或取消都关闭临时环境。每段执行期限由 EvaluationPolicy.verification_timeout_seconds 配置，默认 60 秒。超时结果包含阶段、期限、输出尾部、清理和工作区状态及补丁指纹；Python helper 尽力在监督器期限前输出堆栈。验证不允许改写候选副本，接受前再次比较工作区补丁，防止旧结果覆盖新状态。
+
+ManagedTaskEnvironment 在命令前后原子保存 last-known.patch.diff，锁住会写 Git index 的补丁导出；WorkspaceProvider 在逻辑记录前和实际物理调用前检查可用性，保持 bind_dispatch 的原 Hook。任务环境丢失或验证清理失败使派发门关闭，run_task 输出 environment_lost，保存最后已知补丁指纹而不生成假预测或恢复 checkpoint。标准工具结果仍通过原 durable 消息日志保存，不改 Agent loop、会话格式或分布式执行语义。见[ADR 0060](adr/0060-evaluation-timeout-recovery.md)与[教程 58](../tutorials/58-evaluation-timeout-recovery.md)。
+
 ## 千问平台 Provider
 
 `provider.name: qianwen` 经原 YAML loader → QianwenSettings/Config → 默认 ProviderCatalog → Builder 进入原 Runtime。`model` 独立选择平台托管模型；所有平台共用原 `agent.yaml` 入口。适配器复用 Chat codec，将 thinking 转为 enable_thinking，回传历史思考并消费尾部 usage。严格检查 Finish/DONE；取消退出响应上下文，Builder 关闭自有客户端。循环、工具执行、durable log 与恢复格式不变。范围及离线证据见[教程 57](../tutorials/57-qianwen-provider.md)、[示例 60](../examples/60_qianwen_runtime.py)与 test_qianwen_provider.py。

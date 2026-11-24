@@ -360,6 +360,7 @@ def _render_result(result: ShellRunResult) -> str:
             )
     if result.timed_out:
         markers.append(f"[timed out after {result.timeout_seconds:g}s]")
+        markers.append('[command incomplete; side effects may be partial. Inspect current state before retrying.]')
     if result.signal is not None:
         markers.append(f"[killed by signal: {result.signal}]")
     elif result.exit_code is None:

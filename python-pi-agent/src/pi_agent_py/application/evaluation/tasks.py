@@ -57,6 +57,13 @@ class TaskEnvironment(ShellExecutor, Protocol):
 
 
 @runtime_checkable
+class TaskEnvironmentHealth(Protocol):
+    """Optional local health check; failure forbids new model dispatch."""
+
+    def ensure_available(self) -> None: ...
+
+
+@runtime_checkable
 class RestorableTaskEnvironment(Protocol):
     async def restore_patch(self, patch: str) -> None:
         """Apply a previously exported workspace checkpoint to the base tree."""

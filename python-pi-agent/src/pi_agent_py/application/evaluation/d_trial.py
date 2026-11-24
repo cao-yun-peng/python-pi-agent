@@ -23,7 +23,8 @@ SETTINGS = MappingProxyType({
     "group": "D", "parent_tool_concurrency": 4, "child_tool_concurrency": 1,
     "subagent_side_effects": "read", "max_depth": 1, "child_max_steps": 4,
     "shared_logical_request_budget": True,
-    "container_exec_failure_policy": "invalidate_entire_case_container",
+    "container_exec_failure_policy": "supervised_timeout_preserves_workspace;unconfirmed_cleanup_stops_run",
+    "verification_environment": "disposable_base_and_patched_copies",
 })
 
 PARENT_INSTRUCTION = """

@@ -2,6 +2,8 @@
 
 一个教学优先、模块化、可复用的 Python Agent Harness。我们从可以完全看懂的最小循环开始，逐步加入工具、会话、上下文压缩、权限、沙箱、插件、评测与多 Agent 协作。
 
+SWE 评测的命令超时现在通过容器内监督器结束进程组并返回输出尾部；`verify` 在两个一次性容器中验证原始版本和补丁，工作区保持独立。环境或清理失效时停止实际模型派发，保留最后已知补丁，不能将其冒充最终预测或可恢复检查点。见[第 58 章](tutorials/58-evaluation-timeout-recovery.md)、[零费用示例 61](examples/61_evaluation_timeout_recovery.py)与 [ADR 0060](docs/adr/0060-evaluation-timeout-recovery.md)。
+
 当前纵向切片包括：
 
 ```text

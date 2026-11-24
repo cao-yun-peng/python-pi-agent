@@ -1,5 +1,7 @@
 # Learning Path
 
+评测超时与恢复练习见[第 58 章](../tutorials/58-evaluation-timeout-recovery.md)。先运行示例 61 的离线模式，观察 timed_out 工具结果如何进入下一次模型上下文，再用显式本地任务镜像演示 Bash/子进程超时、验证副本超时和修订断言后成功。解释可恢复命令超时与 environment_lost 的区别，区分 last-known 补丁、最终预测和合法续跑检查点。确定性监督器测试使用 fake clock，不以真实等待驱动默认测试。
+
 平台适配练习：完成配置加载和工具循环后阅读[第 57 章](../tutorials/57-qianwen-provider.md)，运行示例 60。只在同一份 YAML 中修改平台/model，解释为什么千问上的 DeepSeek 仍使用 name=qianwen；核对 enable_thinking、思考回传、工具续写和空 choices 尾部 usage。用截断和取消测试说明一次 finish_reason 为何不等于传输已完整结束。
 
 子会话练习：在工具波次和 Phase 1 恢复之后阅读[第 56 章](../tutorials/56-restricted-subagents.md)，运行示例 59 的成功和 abort 模式。沿 Profile → Gate continuation → 本地 child Runtime → 原 Agent loop 解释权限交集、上下文隔离、深度和取消；用 OTel 测试核验父工具/子 Run 和 token 计数，比较父未提交 unknown 与真实 PG 已提交结果恢复。

@@ -109,11 +109,65 @@ class ScriptedDocker:
         if "conda activate" in argv[-1]:
             if self.command_error:
                 raise self.command_error
-            return CommandResult(1, "failure is visible to the model")
+            return CommandResult(0, json.dumps({'exit_code': 1, 'timed_out': False,
+                'cleanup_complete': True, 'stdout': 'failure is visible to the model',
+                'stderr': '', 'stdout_truncated': False, 'stderr_truncated': False}))
         return CommandResult(0)
 
 
 class DockerEnvironmentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repeated_close_cancellation_waits_for_owned_container_removal(self):
+        docker = ScriptedDocker()
+        closing, released = asyncio.Event(), asyncio.Event()
+        async def runner(argv, timeout, *, stdin=None):
+            if argv[1] == 'rm':
+                closing.set()
+                await released.wait()
+            return await docker(argv, timeout, stdin=stdin)
+        env = DockerTaskEnvironment(runner=runner)
+        await env.start(task())
+        task_close = asyncio.create_task(env.close())
+        await closing.wait()
+        task_close.cancel()
+        await asyncio.sleep(0)
+        task_close.cancel()
+        released.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await task_close
+        await env.close()
+        self.assertEqual(sum(c[1] == 'rm' for c in docker.calls), 1)
+
+    async def test_supervised_timeout_is_visible_and_workspace_remains_usable(self):
+        docker = ScriptedDocker()
+        async def runner(argv, timeout, *, stdin=None):
+            if 'conda activate' in argv[-1]:
+                return CommandResult(0, json.dumps({'exit_code': -9, 'timed_out': True,
+                    'cleanup_complete': True, 'stdout': 'last progress', 'stderr': 'trace',
+                    'stdout_truncated': False, 'stderr_truncated': False}))
+            return await docker(argv, timeout, stdin=stdin)
+        env = DockerTaskEnvironment(runner=runner)
+        await env.start(task())
+        result = await env.execute(env.resolve(ShellExecRequest('hang', timeout_seconds=2)))
+        self.assertTrue(result.timed_out)
+        self.assertEqual(result.stdout.text, 'last progress')
+        self.assertIn('diff --git', await env.export_patch())
+        self.assertFalse(any(c[1] == 'rm' for c in docker.calls))
+        await env.close()
+
+    async def test_unconfirmed_supervisor_cleanup_invalidates_workspace(self):
+        docker = ScriptedDocker()
+        async def runner(argv, timeout, *, stdin=None):
+            if 'conda activate' in argv[-1]:
+                return CommandResult(0, json.dumps({'cleanup_complete': False}))
+            return await docker(argv, timeout, stdin=stdin)
+        env = DockerTaskEnvironment(runner=runner)
+        await env.start(task())
+        with self.assertRaises(SandboxUnavailableError):
+            await env.execute(env.resolve(ShellExecRequest('hang')))
+        with self.assertRaises(SandboxUnavailableError):
+            await env.export_patch()
+        self.assertEqual(docker.calls[-1][1], 'rm')
+
     async def test_workdir_accepts_task_root_absolute_paths_but_rejects_escape(self):
         env = DockerTaskEnvironment(runner=ScriptedDocker())
         self.assertEqual(env.resolve(ShellExecRequest('pwd', '/testbed')).workdir, '/testbed')
@@ -129,6 +183,7 @@ class DockerEnvironmentTests(unittest.IsolatedAsyncioTestCase):
         identity = await env.start(task())
         self.assertTrue(identity.startswith("sha256:"))
         create = next(c for c in docker.calls if c[1] == "create")
+        self.assertIn('--init', create)
         self.assertNotIn("--mount", create)
         self.assertNotIn("--privileged", create)
         self.assertEqual(create[create.index("--network") + 1], "none")
@@ -267,6 +322,25 @@ class ProcessIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.environ.get("PI_AGENT_SWEBENCH_IMAGE"), "explicit benchmark image integration")
 class BenchmarkImageIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_timeout_recovery_example_uses_no_model(self):
+        from dataclasses import replace
+        selected = replace(task(), instance_id=os.environ['PI_AGENT_SWEBENCH_ID'],
+                           repo=os.environ['PI_AGENT_SWEBENCH_REPO'],
+                           base_commit=os.environ['PI_AGENT_SWEBENCH_COMMIT'],
+                           image=os.environ['PI_AGENT_SWEBENCH_IMAGE'])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tasks = root / 'tasks.json'
+            tasks.write_text(json.dumps({'tasks': [selected.__dict__]}), encoding='utf-8')
+            example = Path(__file__).resolve().parents[1] / 'examples/61_evaluation_timeout_recovery.py'
+            result = await run_command((sys.executable, str(example), '--tasks', str(tasks),
+                '--instance-id', selected.instance_id, '--output', str(root / 'run')), 360)
+            self.assertEqual(result.code, 0, result.stdout + result.stderr)
+            record = json.loads(result.stdout)
+            self.assertEqual(record['paid_model_calls'], 0)
+            self.assertTrue(record['bash_timeout_preserved_patch'])
+            self.assertTrue(record['patch_verified_after_retry'])
+
     async def test_real_image_setup_and_shared_files(self):
         from dataclasses import replace
         selected = replace(task(), instance_id=os.environ["PI_AGENT_SWEBENCH_ID"],

@@ -181,6 +181,7 @@ class BashToolTests(unittest.IsolatedAsyncioTestCase):
             output.content,
         )
         self.assertIn("[timed out after 120s]", output.content)
+        self.assertIn('side effects may be partial', output.content)
 
     async def test_cancelled_execution_propagates_cancellation(self) -> None:
         executor = RecordingShellExecutor(completed_result(cancelled=True))

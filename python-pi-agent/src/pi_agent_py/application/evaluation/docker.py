@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from math import isfinite
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Protocol
@@ -12,6 +14,8 @@ from typing import Literal
 from ...domain import ShellCollectedOutput, ShellExecRequest, ShellExecSpec, ShellRunResult, ShellSandboxInfo
 from ...errors import SandboxUnavailableError
 from .tasks import CodingTask
+from ._command import COMMAND_SUPERVISOR
+from ._cleanup import join_cleanup
 
 
 @dataclass(frozen=True)
@@ -95,7 +99,8 @@ class DockerTaskEnvironment:
     """No host mounts, sockets, credentials or network; writable task container.
 
     This is an evaluation environment, NOT the full workspace sandbox contract.
-    Images must already exist locally. Timeout invalidates the whole container.
+    Images must exist locally. Supervised command timeout preserves the workspace;
+    supervisor/transport failure and cancellation invalidate the container.
     """
 
     def __init__(self, *, runner: CommandRunner = run_command,
@@ -108,6 +113,7 @@ class DockerTaskEnvironment:
         self._owned = False
         self._ready = False
         self._base_commit = ""
+        self._close_task: asyncio.Task[None] | None = None
 
     async def _checked(self, argv: tuple[str, ...], timeout: float = 120) -> CommandResult:
         result = await self._runner(argv, timeout)
@@ -126,7 +132,7 @@ class DockerTaskEnvironment:
         self._owned = True
         try:
             await self._checked((
-                "docker", "create", "--name", self._name, "--pull", "never",
+                "docker", "create", "--init", "--name", self._name, "--pull", "never",
                 "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--memory", "4g", "--cpus", "2", "--pids-limit", "512",
                 "--workdir", "/testbed", "--entrypoint", "/bin/sleep", image_id, "infinity",
@@ -154,8 +160,14 @@ class DockerTaskEnvironment:
             if not path.is_relative_to('/testbed'):
                 raise ValueError("workdir must stay inside /testbed")
             path = path.relative_to('/testbed')
-        return ShellExecSpec(request.command, str(PurePosixPath("/testbed") / path),
-                             min(request.timeout_seconds or 120, 600))
+        timeout = request.timeout_seconds if request.timeout_seconds is not None else 120
+        if not isfinite(timeout) or timeout <= 0:
+            raise ValueError('command timeout must be positive and finite')
+        return ShellExecSpec(request.command, str(PurePosixPath("/testbed") / path), min(timeout, 600))
+
+    def ensure_available(self) -> None:
+        if not self._ready:
+            raise SandboxUnavailableError('task environment is not ready')
 
     async def execute(self, spec: ShellExecSpec) -> ShellRunResult:
         if not self._ready:
@@ -165,17 +177,31 @@ class DockerTaskEnvironment:
             raise ValueError("workdir must stay inside /testbed")
         try:
             result = await self._runner((
-                "docker", "exec", "-w", spec.workdir, self._name, "/bin/bash", "-lc",
-                "source /opt/miniconda3/bin/activate && conda activate testbed &&\n" + spec.command,
-            ), spec.timeout_seconds)
+                "docker", "exec", "-w", spec.workdir, self._name, 'python3', '-c', COMMAND_SUPERVISOR,
+                json.dumps({'command': "source /opt/miniconda3/bin/activate && conda activate testbed &&\n" + spec.command,
+                            'timeout_seconds': spec.timeout_seconds}),
+            ), spec.timeout_seconds + 10)
+            if result.code or result.truncated:
+                raise SandboxUnavailableError('command supervisor failed or returned truncated output')
+            try:
+                record = json.loads(result.stdout)
+                if (not isinstance(record, dict) or record.get('cleanup_complete') is not True
+                        or type(record.get('exit_code')) is not int
+                        or any(type(record.get(k)) is not bool for k in ('timed_out', 'stdout_truncated', 'stderr_truncated'))
+                        or any(not isinstance(record.get(k), str) for k in ('stdout', 'stderr'))):
+                    raise ValueError('invalid supervisor result')
+            except (ValueError, TypeError) as error:
+                raise SandboxUnavailableError('command cleanup could not be confirmed') from error
         except BaseException:
-            # Killing docker exec alone leaves descendants running in the container.
+            # If the supervisor cannot confirm cleanup, destroy only our container.
             await self.close()
             raise
         return ShellRunResult(
-            result.code, None, False, False, spec.timeout_seconds,
-            ShellCollectedOutput(result.stdout, result.truncated),
-            ShellCollectedOutput(result.stderr, result.truncated),
+            record['exit_code'] if record['exit_code'] >= 0 else None,
+            {9: 'SIGKILL', 15: 'SIGTERM'}.get(-record['exit_code'], f"SIG{-record['exit_code']}") if record['exit_code'] < 0 else None,
+            record['timed_out'], False, spec.timeout_seconds,
+            ShellCollectedOutput(record['stdout'], record['stdout_truncated']),
+            ShellCollectedOutput(record['stderr'], record['stderr_truncated']),
             ShellSandboxInfo("workspace-write", enforcement="partial"),
         )
 
@@ -203,7 +229,11 @@ class DockerTaskEnvironment:
     async def close(self) -> None:
         self._ready = False
         if self._owned:
-            result = await self._runner(("docker", "rm", "--force", self._name), 30)
-            if result.code and "No such container" not in result.stderr:
-                raise SandboxUnavailableError("evaluation container cleanup failed")
-            self._owned = False
+            async def remove() -> None:
+                result = await self._runner(("docker", "rm", "--force", self._name), 30)
+                if result.code and "No such container" not in result.stderr:
+                    raise SandboxUnavailableError("evaluation container cleanup failed")
+                self._owned = False
+            if self._close_task is None or self._close_task.done():
+                self._close_task = asyncio.create_task(remove())
+            await join_cleanup(self._close_task)

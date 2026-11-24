@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import shutil
 import sys
 import tempfile
 import unittest
@@ -35,6 +36,7 @@ class LocalEnvironment:
         self.calls = 0
 
     async def start(self, task):
+        self.closed = False
         return "sha256:fixture"
 
     def resolve(self, request):
@@ -61,6 +63,18 @@ class LocalEnvironment:
 
     async def close(self):
         self.closed = True
+        if hasattr(self, '_restored'):
+            self._restored.cleanup()
+            self.root = self._source_root
+            del self._restored
+
+    async def restore_patch(self, patch):
+        self._source_root = self.root
+        self._restored = tempfile.TemporaryDirectory()
+        self.root = Path(self._restored.name)
+        shutil.copytree(self._source_root, self.root, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        (self.root / 'bug.py').write_text(patch)
 
 
 class BudgetTests(unittest.IsolatedAsyncioTestCase):

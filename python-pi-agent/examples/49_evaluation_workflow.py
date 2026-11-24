@@ -40,6 +40,9 @@ class ScriptedWorkspace:
     async def export_patch(self):
         return 'synthetic changed workspace' if self.changed else ''
 
+    async def restore_patch(self, patch):
+        self.changed = bool(patch)
+
     async def close(self):
         pass
 

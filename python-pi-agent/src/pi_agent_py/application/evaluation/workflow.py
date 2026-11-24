@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 import hashlib
@@ -10,10 +11,17 @@ import json
 import shlex
 import time
 from typing import Literal, cast
+from math import isfinite
 
 from ...domain import ContextPlan, JSONObject, JSONValue, Message, ProviderRequestContext, ShellExecRequest, ShellRunResult, ToolDefinition, ToolExecutionContext, ToolOutput
 from ...ports import ShellExecutor
-from .tasks import CodingTask, TaskEnvironment
+from ...errors import SandboxUnavailableError
+from .tasks import CodingTask, TaskEnvironment, RestorableTaskEnvironment
+from ._cleanup import join_cleanup
+
+
+class VerificationStateChangedError(SandboxUnavailableError):
+    """A verification script changed its disposable candidate's source files."""
 
 
 _FILES = r'''
@@ -80,9 +88,14 @@ except Exception as error:
 '''
 
 _ASSERTIONS = r'''
-import ast, json, os, sys, traceback
+import ast, faulthandler, json, os, sys, time, traceback
 os.chdir(sys.argv[1])
-source = json.loads(sys.argv[2])['script']
+request = json.loads(sys.argv[2])
+source = request['script']
+if 'timeout_seconds' in request:
+    faulthandler.enable()
+    deadline = float(os.environ.get('PI_AGENT_EXECUTION_DEADLINE', time.monotonic() + request['timeout_seconds']))
+    faulthandler.dump_traceback_later(max(0.001, deadline - time.monotonic() - 0.25))
 seen = set()
 metadata = {'passed':False, 'assertions_executed':0, 'error_type':None, 'script_completed':False}
 try:
@@ -104,6 +117,7 @@ except BaseException as error:
     metadata['error_type'] = type(error).__name__
     traceback.print_exc()
 finally:
+    faulthandler.cancel_dump_traceback_later()
     sys.settrace(None)
     metadata['assertions_executed'] = len(seen)
     print('\n_PI_ASSERTION_RESULT_' + json.dumps(metadata), flush=True)
@@ -111,9 +125,10 @@ sys.exit(0 if metadata['passed'] else 1)
 '''
 
 
-async def _execute(executor: ShellExecutor, helper: str, payload: JSONObject) -> ShellRunResult:
+async def _execute(executor: ShellExecutor, helper: str, payload: JSONObject,
+                   timeout_seconds: float = 120) -> ShellRunResult:
     command = 'python -c ' + shlex.quote(helper) + ' /testbed ' + shlex.quote(json.dumps(payload))
-    return await executor.execute(executor.resolve(ShellExecRequest(command, timeout_seconds=120)))
+    return await executor.execute(executor.resolve(ShellExecRequest(command, timeout_seconds=timeout_seconds)))
 
 
 class ContainerFileTool:
@@ -155,20 +170,26 @@ class ContainerFileTool:
 class AssertionVerifier:
     """Run identical self-contained assertions on original and candidate containers.
 
-    Borrow the candidate. Own/close each clean control, also on cancellation.
+    Borrow the workspace. Own/close both disposable verification copies.
     This is regression evidence, not a replacement for official hidden grading.
     """
 
     def __init__(self, environment: TaskEnvironment, factory: Callable[[], TaskEnvironment] | None,
-                 task: CodingTask, image_id: str) -> None:
+                 task: CodingTask, image_id: str, *, timeout_seconds: float = 60,
+                 on_cleanup_failure: Callable[[], None] | None = None) -> None:
+        if not isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError('verification timeout must be positive and finite')
         self._environment, self._factory, self._task, self._image_id = environment, factory, task, image_id
+        self._timeout_seconds = timeout_seconds
+        self._on_cleanup_failure = on_cleanup_failure
+        self._cleanup_failed = False
         self._verified: str | None = None
         self._records: list[JSONValue] = []
         self._status = 'missing'
         self._definition = ToolDefinition('verify',
-            'Execute a self-contained Python regression script containing assert statements. The SAME script must fail on a fresh original-base container and pass on your current patch, with assertions actually executed. Imports must refer to production code, not newly created helper files. Include meaningful expected values and relevant configuration/edge cases; print-only checks are refused. Does not expose official hidden tests.',
+            'Execute a self-contained Python regression script containing assert statements in disposable original and patched containers. The SAME script must fail on the original and pass on the patch, with assertions actually executed. Each script has a time limit; timeout returns diagnostics and preserves your working container. Imports must refer to production code, not newly created helper files. Print-only checks are refused. Does not expose official hidden tests.',
             {'type': 'object', 'properties': {'script': {'type': 'string'}}, 'required': ['script'], 'additionalProperties': False},
-            side_effects='write', requires_approval=True, retry_safe=False, replay_safe=False, timeout_seconds=300)
+            side_effects='write', requires_approval=True, retry_safe=False, replay_safe=False)
 
     @property
     def definition(self) -> ToolDefinition:
@@ -186,6 +207,33 @@ class AssertionVerifier:
             verified = self.snapshot(await self._environment.export_patch())['current_patch_verified'] is True
         return {'status': self._status, 'current_patch_verified': verified}
 
+    async def _copy(self, source: str, patch: str | None) -> ShellRunResult:
+        assert self._factory is not None
+        copy = self._factory()
+        if copy is self._environment:
+            raise ValueError('verification factory must not return the working environment')
+        try:
+            image = await copy.start(self._task)
+            if image != self._image_id:
+                raise ValueError('verification image identity differs from the workspace')
+            if patch is not None:
+                if not isinstance(copy, RestorableTaskEnvironment):
+                    raise ValueError('verification copy must support patch restoration')
+                await copy.restore_patch(patch)
+            result = await _execute(copy, _ASSERTIONS,
+                {'script': source, 'timeout_seconds': self._timeout_seconds}, self._timeout_seconds)
+            if patch is not None and not result.timed_out and await copy.export_patch() != patch:
+                raise VerificationStateChangedError('verification script changed candidate files')
+            return result
+        finally:
+            try:
+                await join_cleanup(asyncio.create_task(copy.close()))
+            except Exception:
+                self._cleanup_failed = True
+                if self._on_cleanup_failure is not None:
+                    self._on_cleanup_failure()
+                raise
+
     async def execute(self, arguments: JSONObject, context: ToolExecutionContext) -> ToolOutput:
         del context
         self._verified, self._status = None, 'failed'
@@ -200,15 +248,38 @@ class AssertionVerifier:
             return ToolOutput('A valid Python assert statement is required; print-only checks are not verification.', is_error=True)
         if self._factory is None:
             return ToolOutput('A clean baseline environment factory was not configured.', is_error=True)
-        baseline = self._factory()
-        try:
-            image = await baseline.start(self._task)
-            if image != self._image_id:
-                return ToolOutput('Baseline image identity differs from the candidate.', is_error=True)
-            before = await _execute(baseline, _ASSERTIONS, {'script': source})
-        finally:
-            await baseline.close()
-        after = await _execute(self._environment, _ASSERTIONS, {'script': source})
+        patch = await self._environment.export_patch()
+        digest = hashlib.sha256(patch.encode()).hexdigest()
+        results: list[ShellRunResult] = []
+        for phase, copy_patch in (('baseline', None), ('candidate', patch)):
+            try:
+                result = await self._copy(source, copy_patch)
+            except (TimeoutError, SandboxUnavailableError) as error:
+                if self._cleanup_failed:
+                    raise
+                record: JSONObject = {'status': 'candidate_modified' if isinstance(error, VerificationStateChangedError) else 'execution_failed', 'phase': phase,
+                    'timed_out': isinstance(error, TimeoutError), 'accepted': False,
+                    'error_type': type(error).__name__, 'workspace_status': 'available',
+                    'patch_sha256': digest}
+                self._records.append(record)
+                return ToolOutput(json.dumps(record) + '\nTemporary verification environment failed. '
+                    'The working patch is preserved. Inspect diagnostics before trying a revised script.',
+                    record, is_error=True)
+            results.append(result)
+            if result.timed_out:
+                self._status = 'timeout'
+                record = {'status': 'timeout', 'phase': phase, 'timed_out': True,
+                    'timeout_seconds': result.timeout_seconds, 'accepted': False,
+                    'cleanup_status': 'completed', 'workspace_status': 'available',
+                    'patch_sha256': digest, 'stdout': result.stdout.text[-12000:],
+                    'stderr': result.stderr.text[-12000:],
+                    'output_truncated': result.stdout.truncated or result.stderr.truncated}
+                self._records.append(record)
+                return ToolOutput(json.dumps(record) + '\nVerification did not complete. '
+                    'The disposable execution was cleaned up; the working patch is preserved. '
+                    'Inspect the last output, narrow or instrument the script, then decide whether to verify again.',
+                    record, is_error=True)
+        before, after = results
         def metadata(result: ShellRunResult) -> dict[str, JSONValue]:
             lines = [line.removeprefix('_PI_ASSERTION_RESULT_') for line in result.stdout.text.splitlines()
                      if line.startswith('_PI_ASSERTION_RESULT_')]
@@ -218,16 +289,17 @@ class AssertionVerifier:
             except (IndexError, ValueError):
                 return {}
         original, candidate = metadata(before), metadata(after)
-        patch = await self._environment.export_patch()
+        current_patch = await self._environment.export_patch()
         valid = (before.exit_code == 1 and original.get('script_completed') is False
                  and original.get('error_type') in {'AssertionError', 'TypeError', 'AttributeError', 'ValueError'}
                  and after.exit_code == 0 and candidate.get('passed') is True
                  and isinstance(candidate.get('assertions_executed'), int) and cast(int, candidate['assertions_executed']) > 0
-                 and bool(patch.strip()) and not any(result.stdout.truncated or result.stderr.truncated for result in (before, after)))
-        record: dict[str, JSONValue] = {'script_sha256': hashlib.sha256(source.encode()).hexdigest(),
+                   and bool(patch.strip()) and current_patch == patch
+                   and not any(result.stdout.truncated or result.stderr.truncated for result in (before, after)))
+        record = {'script_sha256': hashlib.sha256(source.encode()).hexdigest(),
             'baseline': original, 'candidate': candidate, 'baseline_exit_code': before.exit_code,
             'candidate_exit_code': after.exit_code, 'accepted': valid,
-            'patch_sha256': hashlib.sha256(patch.encode()).hexdigest()}
+            'patch_sha256': digest, 'workspace_unchanged': current_patch == patch}
         self._records.append(record)
         if valid:
             self._verified, self._status = str(record['patch_sha256']), 'red_green'

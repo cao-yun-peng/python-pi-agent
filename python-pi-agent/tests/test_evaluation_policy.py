@@ -33,7 +33,8 @@ class PolicyTests(unittest.TestCase):
         policy = EvaluationPolicy.parse({"max_requests": 40, "min_request_interval_seconds": 0})
         self.assertEqual(EvaluationPolicy.parse(policy.record()), policy)
         for values in ({"max_requests": True}, {"timeout_seconds": float("nan")},
-                       {"retry_attempts": 0}, {"retry_base_seconds": 80}, {"unknown": 1}):
+                       {"retry_attempts": 0}, {"retry_base_seconds": 80}, {"unknown": 1},
+                       {"verification_timeout_seconds": 0}, {"verification_timeout_seconds": True}):
             with self.subTest(values=values), self.assertRaises((ValueError, TypeError)):
                 EvaluationPolicy.parse(values)
 

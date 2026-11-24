@@ -21,6 +21,7 @@ class EvaluationPolicy:
     retry_base_seconds: float = 30
     retry_max_seconds: float = 60
     retry_elapsed_seconds: float = 180
+    verification_timeout_seconds: float = 60
 
     def __post_init__(self) -> None:
         for name in ("max_requests", "retry_attempts"):
@@ -28,11 +29,11 @@ class EvaluationPolicy:
             if type(value) is not int or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")
         for name in ("timeout_seconds", "min_request_interval_seconds", "retry_base_seconds",
-                     "retry_max_seconds", "retry_elapsed_seconds"):
+                     "retry_max_seconds", "retry_elapsed_seconds", "verification_timeout_seconds"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and nonnegative")
-        if self.timeout_seconds == 0 or self.retry_elapsed_seconds == 0:
+        if self.timeout_seconds == 0 or self.retry_elapsed_seconds == 0 or self.verification_timeout_seconds == 0:
             raise ValueError("elapsed budgets must be positive")
         if self.retry_max_seconds < self.retry_base_seconds:
             raise ValueError("retry maximum must cover base delay")

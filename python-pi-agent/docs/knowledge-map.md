@@ -1,5 +1,11 @@
 # Knowledge Map
 
+## 评测超时恢复（ADR 0060）
+
+| 理论 | 正式实现 | 测试 | 教程 / 掌握标准 |
+|---|---|---|---|
+| 执行期限、进程组清理、诊断反馈、工作区与验证隔离、派发权 | Docker supervisor + 一次性 AssertionVerifier + ManagedTaskEnvironment/WorkspaceProvider | test_evaluation_supervisor 的 fake clock；test_evaluation_recovery 的恢复、失效、并发导出、清理与重复取消；原评测/Shell 回归 | 第 58 章、示例 61；能从模型实际输入看到 timeout，解释为什么可继续修改，以及为何环境丢失后不能继续花费或把旧补丁当最终结果 |
+
 | 知识点 | 理论 | 最小实现 | 完整实现 | 测试 | 教程 | 掌握标准 |
 |---|---|---|---|---|---|---|
 | 千问平台模型适配 | 平台协议与模型身份分离、SSE 尾部、思考回传 | QianwenConfig/Provider + 既有 Chat codec | 默认 Catalog/Builder、单一 YAML、现有工具和事件链 | YAML 换模型、工具闭环、usage/cache、截断/鉴权/超时/取消/关闭 | [第 57 章](../tutorials/57-qianwen-provider.md)、示例 60 | 能仅改 YAML 切换兼容模型，解释参数差异与真实服务验证边界 |
