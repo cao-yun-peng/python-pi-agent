@@ -1,0 +1,10 @@
+{
+  "max_requests": 40,
+  "timeout_seconds": 1200,
+  "min_request_interval_seconds": 5,
+  "retry_attempts": 2,
+  "retry_base_seconds": 5,
+  "retry_max_seconds": 15,
+  "retry_elapsed_seconds": 45,
+  "verification_timeout_seconds": 60
+}

@@ -1,5 +1,7 @@
 # Learning Path
 
+完整测评操作先读[第 59 章](../tutorials/59-swebench-operations.md)：离线 FakeProvider → 固定题库和源码 → 镜像 → gold 预检 → 真实 Runtime → 红绿验证 → 官方判分 → 费用与失败归因。运行 evaluation/recipes/qianwen-swebench 的 freeze 和零费用自检后再显式开始真实模型；练习区分 HTTP 分块完整、镜像 hash、断言通过与官方 resolved 四种证据。
+
 第 41 章增加领域层与文件组织练习：比较 domain.Message 和 execution_domain.RunCheckpoint，解释为什么二者都是领域值，后者为何单向依赖前者。运行架构护栏正反例，说明时钟默认与派发辅助为何只允许精确消费者引用，以及为什么必须同时检查辅助模块自身的依赖。对应 ADR 0043 的护栏同步与 ADR 0049。
 
 评测超时与恢复练习见[第 58 章](../tutorials/58-evaluation-timeout-recovery.md)。先运行示例 61 的离线模式，观察 timed_out 工具结果如何进入下一次模型上下文，再用显式本地任务镜像演示 Bash/子进程超时、验证副本超时和修订断言后成功。解释可恢复命令超时与 environment_lost 的区别，区分 last-known 补丁、最终预测和合法续跑检查点。确定性监督器测试使用 fake clock，不以真实等待驱动默认测试。

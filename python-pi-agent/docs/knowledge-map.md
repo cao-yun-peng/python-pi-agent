@@ -1,5 +1,11 @@
 # Knowledge Map
 
+## SWE-bench 操作与费用证据
+
+| 理论 | 实现与证据 | 掌握标准 |
+|---|---|---|
+| 数据、模型、镜像和评分职责分离；gold 量尺；固定分母；物理请求费用预留 | evaluation/recipes/qianwen-swebench、test_swebench_ops_recipe、第 59 章；复用正式 Runtime、TaskEnvironment 和 OfficialGrader | 能从新目录离线冻结和自检，再显式运行真实题；解释 UTF-8/LF、containerd ID、401/Range/OCI、预检失败、超时恢复和执行限制后补丁仍通过；不把小样本当全量分数 |
+
 ## 领域模块与护栏同步
 
 | 理论 | 实现与测试 | 教程 / 掌握标准 |

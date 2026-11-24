@@ -1,0 +1,51 @@
+千问 DeepSeek：固定十题正式子集评测
+代码 commit: 8a437ec56fc8d0baab48f4b1ba1653cea05acda6
+数据: SWE-bench/SWE-bench_Lite / test / b0dde1093fe417d83b7184254edf8199c1f0dff5
+范围: Requests/Pytest/Sphinx/Flask 分层抽样，固定种子20261124；不是全量成绩。
+每题一次尝试；40次逻辑请求/1200秒/输出上限16000/verification 60秒；失败不替换。
+耗时为Agent任务执行时间（含工具），不含镜像准备、gold预检和独立官方判分。
+计费: 忙时原价保守估算，不计缓存优惠；缺失用量保留预留，实际以账单为准。
+
+编号 | 任务 | 执行状态 | 官方判分 | 逻辑/物理请求 | 耗时秒 | 保守记账元
+1 | psf__requests-1963 | environment_failed | 预检失败，未评模型 | 0/0 | None | 0.0000
+2 | pytest-dev__pytest-5227 | completed | 通过 | 13/13 | 87.97947978973389 | 0.1986
+3 | sphinx-doc__sphinx-7975 | 预算护栏停止 | 通过 | 35/35 | 548.4200229644775 | 3.4701
+4 | pallets__flask-4992 | completed | 通过 | 11/11 | 100.84123253822327 | 0.3635
+5 | psf__requests-2148 | environment_failed | 预检失败，未评模型 | 0/0 | None | 0.0000
+6 | pytest-dev__pytest-5692 | completed | 通过 | 17/17 | 210.6088695526123 | 0.5540
+7 | sphinx-doc__sphinx-8282 | request_limit | 通过 | 40/40 | 284.2898693084717 | 2.8615
+8 | psf__requests-3362 | environment_failed | 预检失败，未评模型 | 0/0 | None | 0.0000
+9 | pytest-dev__pytest-8365 | completed | 通过 | 12/12 | 152.65189599990845 | 0.2861
+10 | sphinx-doc__sphinx-8627 | completed | 通过 | 31/31 | 203.95043635368347 | 1.6749
+
+{
+  "status": "finished",
+  "selected_instances": 10,
+  "finished_instances": 10,
+  "resolved_instances": 7,
+  "fixed_denominator": 10,
+  "formal_cost_accounting": {
+    "reported_busy_estimate_cny": 9.40875,
+    "missing_usage_reservations_cny": 0,
+    "budget_accounted_cny": 9.40875,
+    "physical_calls_started": 159,
+    "usage_received_calls": 159,
+    "input_tokens": 4375431,
+    "output_tokens": 82236,
+    "cached_input_tokens": 161792
+  },
+  "prior_calibration_accounted_cny": 2.934374,
+  "combined_budget_accounted_cny": 12.343124,
+  "global_stop_reason": null,
+  "gold_preflight_passed": 7,
+  "gold_preflight_failed": 3,
+  "model_executed_instances": 7,
+  "red_green_verified_instances": 7,
+  "total_tool_calls": 175,
+  "tool_timeouts": 2,
+  "tool_timeouts_with_followup": 2,
+  "case_cost_guard_stops": 1,
+  "output_length_finishes": 0,
+  "resolved_fraction_fixed": 0.7,
+  "resolved_fraction_gold_valid": 1.0
+}

@@ -56,7 +56,7 @@ python .\python-pi-agent\examples\47_swebench_evaluation.py grade --dataset .tmp
 - report.json：环境 image ID、代码 commit/dirty、模型和公共参数、任务 source、请求上限、用量、耗时、事件数、执行状态。dirty=true 的运行不适合作为可复现正式结果。
 - requests/：实际模型输入与工具定义，用于排查上下文丢失；不是模型响应可复现保证。
 - session.jsonl：durable 消息和工具结果；trace.jsonl 关联模型/工具请求、异常和 settled。
-- predictions.jsonl：从真实工作区导出，包含新文件；即使模型不输出补丁也能评分。未完成运行的部分补丁可用于诊断，不能算成功。
+- predictions.jsonl：从真实工作区导出，包含新文件；即使模型不输出补丁也能评分。未完成运行的部分补丁必须经过独立官方判分，才能计为修复成功。
 - 官方报告：FAIL_TO_PASS 全过且 PASS_TO_PASS 不退化才算 resolved。基础设施失败单列，仍保留全部选定题的分母。
 
 第一个目标是 1 题 gold baseline 和 1 次模型执行，之后固定 3～5 题 dev 调试，再预先固定测试列表做对照。保持模型、预算、题目和 grader 版本一致，每次只改工具或上下文策略之一。真实模型重复运行可能不同；多次尝试须分别记录，不能只挑成功结果。
@@ -65,7 +65,7 @@ python .\python-pi-agent\examples\47_swebench_evaluation.py grade --dataset .tmp
 
 默认测试离线：`python -m unittest discover -s python-pi-agent/tests -p test_swebench_evaluation.py -v`。Windows 受限沙箱按 AGENTS.md 直接在允许 Temp/本地 socket 的环境运行。
 
-尝试使用不存在的本地镜像：应写 infrastructure_error、resolved=null，无预测。运行中取消应传播到模型并删除任务容器；单条命令超时也会作废容器，不能自动重试副作用未知的命令。patch 超过输出预算时拒绝发布半份补丁。
+尝试使用不存在的本地镜像：应写 infrastructure_error、resolved=null，无预测。运行中取消应传播到模型并删除任务容器；受监督命令超时且清理确认完成时保留工作区，无法确认状态时才作废，见第 58 章。副作用未知的命令不能自动重试。patch 超过输出预算时拒绝发布半份补丁。
 
 本章没有实现多题调度、模型 judge、排行榜提交或压缩质量数据集。与 Pi/DeepSeek Harness 的对应关系见 ADR 0047 和 upstream-mapping；本章评测入口属于 Python 应用扩展，不依赖上游 SDK。
 

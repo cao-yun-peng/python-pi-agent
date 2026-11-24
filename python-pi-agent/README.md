@@ -243,6 +243,8 @@ workspace 文件端口和 `read` 工具见[第 39 章](tutorials/39-workspace-re
 
 ## SWE-bench Lite 评测适配
 
+从零上手和本次完整运维经验见[第 59 章 SWE-bench 低预算测评操作手册](tutorials/59-swebench-operations.md)：软件分工、数据与镜像、千问 DeepSeek、gold 预检、真实修复、红绿和官方判分、超时反馈、费用护栏、Windows 排障及证据读取。可复用配置和冻结/运行脚本在[测评配方](evaluation/recipes/qianwen-swebench/README.md)；先执行无费用自检，再显式开始真实模型。
+
 应用入口 `examples/47_swebench_evaluation.py` 提供 demo、固定 revision 的 prepare、单题 run 和官方 grade。先运行 `demo --output ../.tmp/swe-demo-001`（在包目录中）；它只用 FakeProvider，生成请求快照、会话、trace 和补丁，不代表真实任务成功率。真实 Docker/模型接入与 gold baseline 步骤见[第 45 章](tutorials/45-swebench-evaluation.md)。可选 `[eval]` 安装数据下载依赖和固定版本的官方判分器；Windows LF 传输兼容与真实 gold baseline 证据见同章。
 
 

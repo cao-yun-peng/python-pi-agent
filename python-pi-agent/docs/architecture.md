@@ -354,4 +354,6 @@ application/evaluation/policy.py 定义强类型策略、批次共享的启动�
 
 任务测试依赖的兼容修复在镜像配方层完成，例如 evaluation/images/pydicom-1139-pytest7。准备脚本只替换任务和官方 grader 原始行的 image 字段为同一个不可变本地 ID，并保留 profile 与来源 hash；运行时和评分器沿用既有端口。旧实验不变，新环境使用独立输入和输出，通过 gold 与未修复对照验证。
 
-评测工作流以 workflow.py 的 ProviderRequestHook 反馈预算，最终投影由请求快照保存；容器 read/edit/verify 复用 ShellExecutor。精确编辑先验证版本、唯一匹配和 Python 语法，再原子写入；verify 拥有独立原始基线容器，借用候选环境，验证同断言红绿结果并绑定 patch SHA-256。completed、verification 与官方 resolved 独立；新段重新验证，不修改主循环。Kimi 默认模型改为 kimi-k2.7-code，旧模型记录可读。
+评测工作流以 workflow.py 的 ProviderRequestHook 反馈预算，最终投影由请求快照保存；容器 read/edit/verify 复用 ShellExecutor。精确编辑先验证版本、唯一匹配和 Python 语法，再原子写入；verify 从工作区导出补丁，拥有独立原始基线与候选副本容器，验证同断言红绿结果并绑定 patch SHA-256，不在工作容器运行脚本。completed、verification 与官方 resolved 独立；新段重新验证，不修改主循环。Kimi 默认模型改为 kimi-k2.7-code，旧模型记录可读。
+
+第 59 章的低预算配方位于 evaluation/recipes/qianwen-swebench，作为已有评测端口的运维 Consumer，额外提供 Git 源码快照、调用前金额预留和报告整理。人民币 Meter 不属于 EvaluationPolicy 的通用端口，官方镜像 HTTP/OCI 下载器也不进入 Runtime；两者只在显式执行配方脚本时工作。

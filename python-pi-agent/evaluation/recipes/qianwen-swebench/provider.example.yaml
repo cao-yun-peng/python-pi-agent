@@ -1,0 +1,12 @@
+version: 1
+provider:
+  name: qianwen
+  api_key_env: QIANWEN_DEFAULT_API_KEY_ENV
+  model: deepseek-v4.1-flash
+  base_url: https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1
+  timeout_seconds: 120
+  thinking: enabled
+  reasoning_effort: high
+  max_tokens: 16000
+resilience:
+  enabled: false

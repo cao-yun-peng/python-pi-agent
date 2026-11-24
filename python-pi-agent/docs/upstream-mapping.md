@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+第 59 章的 SWE-bench 运维配方是本项目的实验 Consumer，复用既有小循环、ModelProvider、ShellExecutor、日志和官方 grader。Git 快照、金额估算、HTTP/OCI 下载与失败归因不新增 Pi/DeepSeek Harness 上游 API 等价承诺；固定上游版本及既有映射继续有效。配方不实现第二套 Agent loop、排行榜或通用任务恢复服务。
+
 2026-11-24 架构护栏同步只对齐本项目 ADR 0049/0053/0054，不改变上游映射或运行能力。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的消息/Session/小核心概念与 DeepSeek Harness 的显式能力接缝；execution_domain 是本项目独立执行日志设计，不宣称 Pi 有同名模块。领域拆文件没有复制类型或新增生命周期，证据为架构正反例与原执行契约测试，见第 41 章和 ADR 0043 后续说明。
 
 评测超时恢复（ADR 0060）沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的既有工具结果、Shell executor 与小循环概念，以及 DeepSeek Harness 的显式能力接缝。Definition=原 ShellRunResult/ToolOutput + 可选 TaskEnvironmentHealth，Provider=Docker supervisor/临时验证环境，Consumer=正式评测 Runtime/派发包装器，Lifecycle=调用拥有监督进程组和临时容器、取消后 join，Evidence=fake clock/FakeProvider/显式真实 Docker 示例。此次不宣称上游存在同名隔离、租约或 exactly-once API；不添加自引用等特定错误规则，不修改主循环。省略容器逃逸防御、后台任务持久管理、全文件系统快照和服务端预算硬限额。
