@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ...domain import ModelRequestTarget
 from ...observability.events import InMemoryEventSink, serialize_agent_event
-from ...ports import ModelProvider
+from ...ports import ModelProvider, ProviderRequestHook
 from ...errors import AgentLoopLimitError
 from ...providers.recording import RecordingModelProvider
 from ...providers.runtime import ResilientModelRuntime, DefaultRetryPolicy, FullJitterBackoff
@@ -31,6 +31,10 @@ from ..profiles import coding_profile
 from .tasks import CodingTask, TaskEnvironment, RestorableTaskEnvironment
 from .policy import EvaluationPolicy, LimitedProvider, SharedRequestLimiter
 from .workflow import AssertionVerifier, BudgetFeedback, ContainerFileTool
+from .d_trial import (
+    CHILD_INSTRUCTION, PARENT_INSTRUCTION, SETTINGS, TreeBudgetFeedback,
+    TreeBudgetProvider, TreeRequestBudget, trial_metrics,
+)
 
 
 SYSTEM_PROMPT = """You repair a Python repository in /testbed.
@@ -69,6 +73,7 @@ async def run_task(
     resume_from: Path | None = None,
     expected_image_id: str | None = None,
     environment_factory: Callable[[], TaskEnvironment] | None = None,
+    d_trial: bool = False,
 ) -> dict[str, object]:
     """Write evidence even on failure. Completion is NOT an official verdict.
 
@@ -77,6 +82,8 @@ async def run_task(
     """
     if type(max_requests) is not int or max_requests < 1:
         raise ValueError("max_requests must be positive")
+    if d_trial and resume_from is not None:
+        raise ValueError("D smoke trial is one attempt and does not resume")
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be positive and finite")
     output.mkdir(parents=True, exist_ok=False)
@@ -102,6 +109,9 @@ async def run_task(
     shared = limiter or SharedRequestLimiter(policy.min_request_interval_seconds if policy else 0)
     initial_wait = shared.waited_seconds
     verifier: AssertionVerifier | None = None
+    tree_budget = TreeRequestBudget(max_requests) if d_trial else None
+    if d_trial:
+        report["experiment"] = dict(SETTINGS)
     phase = "environment"
     cancelled = False
     try:
@@ -113,8 +123,10 @@ async def run_task(
                 await environment.restore_patch((resume_from / "patch.diff").read_text(encoding="utf-8"))
             phase = "runtime"
             verifier = AssertionVerifier(environment, environment_factory, task, str(report['image_id']))
-            feedback = BudgetFeedback(max_requests, timeout_seconds, deadline=started + timeout_seconds,
+            feedback: ProviderRequestHook = BudgetFeedback(max_requests, timeout_seconds, deadline=started + timeout_seconds,
                 used_requests=max(0, policy.max_requests - max_requests) if policy else 0, verifier=verifier)
+            if tree_budget is not None:
+                feedback = TreeBudgetFeedback(tree_budget, task.instance_id, started + timeout_seconds, verifier)
             effective_provider = provider
             if policy is not None:
                 physical = RecordingModelProvider(provider, FileModelRequestStore(output / "physical-requests"), target)
@@ -126,16 +138,41 @@ async def run_task(
                     max_total_attempts=policy.retry_attempts, max_elapsed_seconds=policy.retry_elapsed_seconds,
                     event_sink=attempt_sink,
                 )
-            recorder = RecordingModelProvider(effective_provider, FileModelRequestStore(output / "requests"), target)
+            recorder: ModelProvider = RecordingModelProvider(effective_provider, FileModelRequestStore(output / "requests"), target)
+            tools = (BashTool(environment), ContainerFileTool(environment, 'read'),
+                     ContainerFileTool(environment, 'edit'), verifier)
+            gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
+                                         allowed_tools=('bash', 'read', 'edit', 'verify'))
+            approval = StaticApprovalPolicy(True, reason="isolated benchmark task")
+            middleware = (Middleware('evaluation-budget', provider_request=feedback),)
+            prompt_spec = SYSTEM_PROMPT
+            from ...ports import Tool
+            selected_tools: tuple[Tool, ...] = tools
+            if tree_budget is not None:
+                from ..profiles import AgentProfile
+                from ..subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
+                recorder = TreeBudgetProvider(recorder, tree_budget)
+                gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
+                    allowed_tools=('bash', 'read', 'edit', 'verify', 'subagent'))
+                parent = coding_profile().build_components(recorder).replace(
+                    tools=tools, execution_gate=gate, approval_policy=approval,
+                    middleware=middleware, max_model_requests=max_requests, max_concurrent_tool_calls=4,
+                )
+                child = SubagentProfile(AgentProfile(
+                    'read-only', system_prompt=CHILD_INSTRUCTION, max_model_requests=4,
+                    approval_policy_factory=lambda: StaticApprovalPolicy(True, reason='read-only benchmark inspection'),
+                    execution_gate_factory=lambda: DeclaredSideEffectGate(allowed_side_effects=('read',), allowed_tools=('read',)),
+                ), allowed_side_effects=('read',), allowed_tools=('read',))
+                delegate = SubagentTool(RestrictedSubagentFactory(parent, profiles={'read-only': child}, max_depth=1, max_steps=4))
+                selected_tools = (*tools, delegate)
+                prompt_spec = SYSTEM_PROMPT.replace('Batch independent searches/reads in one bash command to conserve requests.',
+                    'Issue independent read tool calls in one response when useful.') + PARENT_INSTRUCTION
             runtime = await (
                 AgentRuntimeBuilder().with_provider(recorder).with_profile(coding_profile())
-                .with_tools((BashTool(environment), ContainerFileTool(environment, 'read'),
-                             ContainerFileTool(environment, 'edit'), verifier))
-                .with_execution_gate(DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
-                                                           allowed_tools=('bash', 'read', 'edit', 'verify')))
-                .with_middleware((Middleware('evaluation-budget', provider_request=feedback),))
-                .with_approval_policy(StaticApprovalPolicy(True, reason="isolated benchmark task"))
-                .with_system_prompt(SYSTEM_PROMPT).with_max_model_requests(max_requests)
+                .with_tools(selected_tools).with_execution_gate(gate).with_middleware(middleware)
+                .with_approval_policy(approval)
+                .with_system_prompt(prompt_spec).with_max_model_requests(max_requests)
+                .with_max_concurrent_tool_calls(4 if d_trial else 1)
                 .with_session_store(JsonlSessionStore(output / "session.jsonl"))
                 .with_event_sink(sink).build()
             )
@@ -195,6 +232,8 @@ async def run_task(
             report["duration_seconds"] = time.monotonic() - started
             report['rate_limit_wait_seconds'] = shared.waited_seconds - initial_wait
             report["event_counts"] = dict(Counter(event.kind for event in sink.events))
+            if tree_budget is not None:
+                report["trial_metrics"] = trial_metrics(sink.events, task.instance_id, tree_budget)
             if policy is not None:
                 report["physical_attempt_counts"] = dict(Counter(event.kind for event in attempt_sink.events))
                 (output / "resilience-trace.jsonl").write_text(
