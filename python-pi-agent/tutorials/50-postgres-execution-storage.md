@@ -8,7 +8,7 @@
 
 ```powershell
 $env:PI_AGENT_POSTGRES_DSN='postgresql://postgres@127.0.0.1:5432/pi_agent_dev'
-.\.venv\Scripts\python.exe -m pi_agent_py.storage.postgres_cli migrate
+.\.venv\Scripts\python.exe -m pi_agent_py.storage.postgres.cli migrate
 .\.venv\Scripts\python.exe python-pi-agent/examples/53_postgres_execution.py
 ```
 

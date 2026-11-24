@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 import json
 
-from ..domain import (
+from ...domain import (
     ControlCancellation,
     ControlClaim,
     ControlDelivery,
@@ -17,16 +17,16 @@ from ..domain import (
     SessionEventKind,
     SessionSnapshot,
 )
-from ..errors import SessionConflictError, SessionReplayError, SessionValidationError
-from ._codec import _decode_event, _encode_event
-from ._postgres_driver import (
+from ...errors import SessionConflictError, SessionReplayError, SessionValidationError
+from .._codec import _decode_event, _encode_event
+from ._driver import (
     PostgresConnection,
     PostgresPool,
     PostgresSettings,
     postgres_transaction,
 )
-from .postgres_migrations import apply_migrations
-from .transitions import (
+from .migrations import apply_migrations
+from ..transitions import (
     fork_session_events,
     prepare_session_append,
     prepare_session_compaction,

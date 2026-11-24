@@ -25,7 +25,7 @@ from pi_agent_py.execution_domain import (
     RunSubmission,
     SessionLease,
 )
-from pi_agent_py.storage.execution import PostgresExecutionStore
+from pi_agent_py.storage.postgres.execution import PostgresExecutionStore
 from pi_agent_py.storage.execution_codec import execution_operation
 from postgres_fixture import PostgresFixture, _DSN
 

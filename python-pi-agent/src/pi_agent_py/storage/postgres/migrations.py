@@ -5,8 +5,8 @@ from hashlib import sha256
 from importlib.resources import files
 import re
 
-from ..errors import SessionStorageError, SessionValidationError
-from ._postgres_driver import PostgresPool, PostgresSettings, postgres_transaction
+from ...errors import SessionStorageError, SessionValidationError
+from ._driver import PostgresPool, PostgresSettings, postgres_transaction
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,7 +31,7 @@ class Migration:
 
 
 def load_migrations() -> tuple[Migration, ...]:
-    root = files("pi_agent_py.storage").joinpath("migrations")
+    root = files("pi_agent_py.storage.postgres").joinpath("sql")
     return tuple(
         Migration(
             int(resource.name[:3]), resource.name, resource.read_text(encoding="utf-8")

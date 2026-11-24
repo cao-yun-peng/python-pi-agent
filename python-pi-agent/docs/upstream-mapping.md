@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+存储布局（ADR 0057）仅调整 Python 模块归组：共享规则留在 storage，PG 实现进入 postgres 子包，删除旧入口。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 Session 历史概念与既有映射，不增加上游 API 等价承诺；DeepSeek Harness 对照能力边界与单份可复用规则。此次不新增存储能力或生产复杂度。
+
 统一环境与 benchmark（ADR 0056）属于本项目应用/开发工具，不新增固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的分布式 API 映射；沿用 `packages/coding-agent/src/core/agent-session.ts::AgentSession` 职责与本项目正式 loop。DeepSeek Harness 对照显式能力接缝和版本化执行证据：Definition=设置/报告格式、Provider=Fake/PG/Redis、Consumer=正式 Worker、Lifecycle=独立资源与随机 schema 清理、Evidence=故障样本与统计。首版省略生产 HA、真实模型性能/成本和多进程负载发生器；见教程 54、示例 57。
 
 自动接管（ADR 0055）复用本项目 Session/控制/loop/尾部补偿；Pi 固定 commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 `packages/coding-agent/src/core/agent-session.ts::AgentSession` 仅用于会话编排职责对照，没有对应 Worker/PG fencing API。DeepSeek Harness 对应 Definition=RecoveryDispatcher/Outcome、Provider=PG 候选与注册配置工厂、Consumer=Worker/Builder、Lifecycle=TaskGroup/心跳/显式所有权、Evidence=故障矩阵与独立进程接管。首版省略自动配置迁移、生产 HA 和外部副作用去重；统一 compose/benchmark 见 ADR 0056。见教程 53、示例 56。

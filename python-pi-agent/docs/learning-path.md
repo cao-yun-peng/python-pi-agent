@@ -1,5 +1,7 @@
 # Learning Path
 
+存储导航：阅读 [storage/README](../src/pi_agent_py/storage/README.md)，区分会话、执行日志、租约与请求记录四种能力；沿共享纯规则 → Memory/JSONL → postgres/session 与 execution → Redis 协调的顺序阅读。迁移命令统一使用 storage.postgres.cli，旧模块已删除；说明见 [ADR 0057](adr/0057-storage-backend-layout.md)。
+
 环境与测量练习：阅读[第 54 章](../tutorials/54-distributed-dev-benchmark.md)，用同一 Python 入口运行 verify，再从干净提交运行 benchmark。对照[测量方法](benchmarks/recovery-methodology.md)解释 p99 的样本量、冲突率分母、恢复起止点与 TTL 边界；改变池大小/并发/轮询并保留带版本的 JSON，先核验正确性再比较性能。
 
 自动接管练习：完成第 52 章后阅读[第 53 章](../tutorials/53-session-recovery-workers.md)，运行[示例 56](../examples/56_recovery_workers.py)的最终 assistant/部分流两种中断。对照[故障矩阵](design/phase-1-recovery-fault-matrix.md)验证两个独立 Worker、真实进程终止、Redis 状态丢失与旧许可写拒绝。解释候选为何不是许可、配置为何必须显式注册、临时 Runtime 为何保留后续队列；再进入第 54 章的统一环境与测量。

@@ -90,10 +90,10 @@
 | 模块 | 职责 |
 | --- | --- |
 | `storage/_codec.py` | 共享事件、消息、control、compaction、provenance 严格编解码 |
-| `storage/postgres.py` | 实现六方法 SessionStore，调用共享 transitions |
-| `storage/execution.py` | PG 执行存储、绑定执行 writer、操作去重与原子检查点提交 |
+| `storage/postgres/session.py` | 实现六方法 SessionStore，调用共享 transitions |
+| `storage/postgres/execution.py` | PG 执行存储、绑定执行 writer、操作去重与原子检查点提交 |
 | `storage/redis_lease.py` | Redis 租约协调；不产生最终 fencing epoch |
-| `storage/migrations/` | 有版本的 SQL 迁移与资源文件 |
+| `storage/postgres/sql/` | 有版本的 SQL 迁移与资源文件 |
 | `runtime/recovery.py` | 面向端口的候选扫描、接管和恢复调度 |
 | `runtime/session.py`、`control.py`、`storage/_writer.py` | 注入执行组件、复用修复路径、记录安全边界 |
 | `application/` | Builder/config/capability 注册及生命周期组装 |

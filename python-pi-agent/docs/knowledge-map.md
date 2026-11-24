@@ -2,6 +2,7 @@
 
 | 知识点 | 理论 | 最小实现 | 完整实现 | 测试 | 教程 | 掌握标准 |
 |---|---|---|---|---|---|---|
+| 存储后端归组 ADR 0057 | 共享规则与后端 I/O、不同存储能力的边界 | storage 共享模块 + postgres 子包 | PG 归组完成，旧入口删除，稳定 API 不变 | AST/SQL 等价、共享契约、资源打包与真实存储回归 | [目录导航](../src/pi_agent_py/storage/README.md)、教程 49–54 | 能定位 PG 事务与共享转换，解释 Redis 与 PG 的配合，确认迁移内容未变 |
 | 统一环境与 benchmark ADR 0056 | 可重复实验、统计口径、正确性与性能边界 | Compose / distributed_dev / benchmark_report / recovery_benchmark / benchmark_cli | 阶段 8 完成；显式四场景 FakeProvider 测量，无生产 HA 承诺 | 纯统计、手动时钟超时/重复取消、脱敏；真实双 pool/client 与统一 verify | [第 54 章](../tutorials/54-distributed-dev-benchmark.md)、示例 57 | 能解释计时边界、复核版本/配置/样本，改变并发并保存报告，不把小样本 p99 当生产 SLO |
 | 自动接管 ADR 0055 | 候选与许可、注册配置、Session 串行、结构化生命周期 | RecoveryDispatcher / SessionRecoveryWorker / RegisteredRecoveryDispatcher | 阶段 7 完成；统一环境与 benchmark 见 ADR 0056 | 离线故障矩阵；两个独立 pool/client、Redis 重启与子进程硬终止；零付费模型 | [第 53 章](../tutorials/53-session-recovery-workers.md)、示例 56 | 能按原 Run 接管并拒绝旧许可；证明不重复 prompt/最终推理/原工具，解释 unknown 与配置授权边界 |
 | Runtime 接线与恢复 ADR 0054 | 持久 admission、检查点续跑、物理派发预算、受限工具补偿 | Builder / distributed_control / distributed_execution / execution_writer 与同一 loop | 显式 Run 恢复完成；自动候选/配置重建/接管见 ADR 0055 | 离线同 Run、最终消息/部分工具/续轮崩溃、重试预算、所有权；真实 PG+Redis 重开和维护互斥 | [第 52 章](../tutorials/52-distributed-runtime-resume.md)、示例 55 | 能证明不重复 prompt/最终推理，解释两种预算与 unknown 工具结果，复现同一 Run 的连续序号 |

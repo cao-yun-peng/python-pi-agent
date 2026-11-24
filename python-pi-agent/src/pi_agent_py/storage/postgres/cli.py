@@ -6,9 +6,9 @@ import importlib
 import os
 from typing import Protocol, cast
 
-from ..errors import AgentError, ConfigurationError, SessionStorageError
-from ._postgres_driver import PostgresPool
-from .postgres_migrations import apply_migrations
+from ...errors import AgentError, ConfigurationError, SessionStorageError
+from ._driver import PostgresPool
+from .migrations import apply_migrations
 
 
 class _OwnedPool(PostgresPool, Protocol):

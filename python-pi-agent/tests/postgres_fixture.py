@@ -19,7 +19,7 @@ class PostgresFixture:
         self.pool = await self.new_pool()
         self.store = PostgresSessionStore(self.pool)
         if getattr(self, "legacy_schema", False):
-            from pi_agent_py.storage.postgres_migrations import (
+            from pi_agent_py.storage.postgres.migrations import (
                 apply_migrations,
                 load_migrations,
             )

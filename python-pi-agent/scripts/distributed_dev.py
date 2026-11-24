@@ -143,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
                     sys.executable,
                     "-B",
                     "-m",
-                    "pi_agent_py.storage.postgres_cli",
+                    "pi_agent_py.storage.postgres.cli",
                     "migrate",
                 ],
                 environment,

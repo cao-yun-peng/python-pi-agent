@@ -154,8 +154,7 @@ from .runtime.loop import Agent
 from .runtime.session import AgentSession
 from .storage.memory import InMemorySessionStore
 from .storage.jsonl import JsonlSessionStore
-from .storage.postgres import PostgresSessionStore
-from .storage.execution import PostgresExecutionStore
+from .storage.postgres import PostgresSessionStore, PostgresExecutionStore
 from .storage.execution_codec import execution_operation
 from .ports import SessionExecutionStore, ExecutionWriter
 from .ports import SessionLeaseManager, ExecutionGrantManager, LeaseClock
@@ -183,7 +182,7 @@ from .execution_domain import (
 )
 from .domain import DurableEventIdentity
 from .errors import SessionCommitUnknownError
-from .storage._postgres_driver import PostgresPool, PostgresSettings
+from .storage.postgres import PostgresPool, PostgresSettings
 from .storage.model_requests import FileModelRequestStore, InMemoryModelRequestStore
 from .providers.recording import RecordingModelProvider
 from .ports import ModelRequestStore

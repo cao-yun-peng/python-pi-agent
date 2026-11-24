@@ -12,8 +12,8 @@ from pi_agent_py.errors import (
     SessionValidationError,
 )
 from pi_agent_py.storage.postgres import PostgresSessionStore
-from pi_agent_py.storage._postgres_driver import PostgresSettings
-from pi_agent_py.storage.postgres_migrations import (
+from pi_agent_py.storage.postgres._driver import PostgresSettings
+from pi_agent_py.storage.postgres.migrations import (
     Migration,
     apply_migrations,
     load_migrations,
@@ -313,7 +313,7 @@ class PostgresSessionStoreTests(
         self.assertEqual(await self.pool.fetchval("SELECT 1"), 1)
 
     async def test_lock_timeout_is_storage_error_and_cancel_rolls_back(self):
-        from pi_agent_py.storage._postgres_driver import PostgresSettings
+        from pi_agent_py.storage.postgres._driver import PostgresSettings
 
         await self.store.append("s", 0, (Message("user", "original"),))
         async with self.pool.acquire() as blocker:

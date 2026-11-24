@@ -8,9 +8,9 @@ from hashlib import sha256
 import json
 from typing import cast
 
-from ..ports import ExecutionWriter
+from ...ports import ExecutionWriter
 
-from ..domain import (
+from ...domain import (
     ControlCancellation,
     ControlClaim,
     EventProvenance,
@@ -18,8 +18,8 @@ from ..domain import (
     SessionEventContext,
     SessionSnapshot,
 )
-from ..errors import SessionConflictError, SessionReplayError, SessionValidationError
-from ..execution_domain import (
+from ...errors import SessionConflictError, SessionReplayError, SessionValidationError
+from ...execution_domain import (
     CancelQueuedRequest,
     ClaimExecutionRequest,
     ClaimRun,
@@ -43,14 +43,14 @@ from ..execution_domain import (
     _integer,
     _text,
 )
-from ._codec import _decode_event, _require_int, _require_object, _require_exact_keys
-from ._postgres_driver import (
+from .._codec import _decode_event, _require_int, _require_object, _require_exact_keys
+from ._driver import (
     PostgresConnection,
     PostgresPool,
     PostgresSettings,
     postgres_transaction,
 )
-from .execution_codec import (
+from ..execution_codec import (
     decode_grant,
     decode_record,
     decode_run_event,
@@ -60,8 +60,8 @@ from .execution_codec import (
     load_record,
     record_data,
 )
-from .execution_mutations import plan_execution_mutations
-from .execution_transitions import (
+from ..execution_mutations import plan_execution_mutations
+from ..execution_transitions import (
     claim_execution,
     prepare_run_transition,
     release_execution,
@@ -70,8 +70,8 @@ from .execution_transitions import (
     settle_execution,
     validate_execution,
 )
-from .postgres import PostgresSessionStore
-from .transitions import prepare_session_control, replay_session, validate_session_id
+from .session import PostgresSessionStore
+from ..transitions import prepare_session_control, replay_session, validate_session_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,7 +466,7 @@ class PostgresExecutionStore:
 
     async def list_candidates(self, limit: int, *, exclude: tuple[str, ...] = ()) -> tuple[str, ...]:
         _integer(limit, "limit", 1)
-        from ..execution_domain import _ids
+        from ...execution_domain import _ids
         _ids(exclude, "excluded sessions")
         async with postgres_transaction(
             self._pool, self._settings, readonly=True
@@ -491,7 +491,7 @@ class PostgresExecutionStore:
     async def claim_run(
         self, lease: SessionLease, run_id: str, ttl: float, operation: OperationIdentity
     ) -> ExecutionReceipt | None:
-        from ..execution_domain import ClaimRunExecutionRequest
+        from ...execution_domain import ClaimRunExecutionRequest
         self._verify(operation, ClaimRunExecutionRequest(lease, ttl, run_id))
         return await self._claim(lease, ttl, operation, expected_run_id=run_id)
 

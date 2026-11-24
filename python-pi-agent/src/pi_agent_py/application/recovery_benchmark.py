@@ -46,8 +46,8 @@ from ..runtime.execution_config import (
     DistributedExecutionSettings,
 )
 from ..runtime.recovery import RecoveryWorkerSettings, SessionRecoveryWorker, join_owned
-from ..storage.execution import PostgresExecutionStore
-from ..storage._postgres_driver import PostgresPool
+from ..storage.postgres.execution import PostgresExecutionStore
+from ..storage.postgres._driver import PostgresPool
 from ..testing import FakeProvider, FakeStep
 from ..tools.function import FunctionTool
 from .benchmark_report import (

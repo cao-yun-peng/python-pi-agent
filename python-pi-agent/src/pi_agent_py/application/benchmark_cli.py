@@ -20,7 +20,7 @@ from ..domain import JSONValue
 from ..errors import SessionValidationError
 from ..ports import SessionLeaseManager
 from ..runtime.lease_heartbeat import LeaseHeartbeatSettings
-from ..storage._postgres_driver import PostgresConnection, PostgresPool
+from ..storage.postgres._driver import PostgresConnection, PostgresPool
 from ..storage.postgres import PostgresSessionStore
 from ..storage.redis_lease import (
     RedisLeaseClient,

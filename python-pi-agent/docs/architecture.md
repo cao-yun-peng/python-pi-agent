@@ -1,5 +1,11 @@
 # Architecture
 
+## 存储后端归组 ADR 0057
+
+storage/ 保留共享格式、纯状态机与写入协调；PostgreSQL 的 Session/执行适配器、驱动、迁移器、CLI 和 SQL 归入 storage/postgres/。Memory、JSONL、内存租约与 Redis 租约保持单文件，各能力仍由原端口定义。
+
+旧 PG 模块和 CLI 直接删除，仓库导入与命令统一迁移；公开 API 不变。SQL 内容、版本/checksum、事务和运行语义保持不变，package-data 与资源定位同步调整。见 [ADR 0057](adr/0057-storage-backend-layout.md)和[目录导航](../src/pi_agent_py/storage/README.md)。
+
 ## 统一开发环境与测量 ADR 0056
 
 Compose 提供带健康检查的回环 PG/Redis，仓库脚本 distributed_dev 显式编排启动、迁移、集成、示例与 benchmark。默认单测不启动服务，Redis 真实重启额外 opt in，默认 down 保留开发 PG volume。
@@ -36,13 +42,13 @@ Redis 清空不允许绕过 PG 当前许可。心跳不自动产生 Run 终态�
 
 ## PostgreSQL 执行存储 ADR 0052
 
-`storage/execution.py` 实现 SessionExecutionStore 与绑定 writer。002 增加 Run journal、Run/检查点投影、幂等回执、队列计数和 active_run 外键。Session → Run 锁顺序内更新事件、控制、进度和回执；PG 在取得锁后读取时间并裁决 epoch。`execution_mutations.py` 校验实际模型历史与检查点命令，`execution_codec.py` 提供 v1 journal 格式及完整请求摘要。
+`storage/postgres/execution.py` 实现 SessionExecutionStore 与绑定 writer。002 增加 Run journal、Run/检查点投影、幂等回执、队列计数和 active_run 外键。Session → Run 锁顺序内更新事件、控制、进度和回执；PG 在取得锁后读取时间并裁决 epoch。`execution_mutations.py` 校验实际模型历史与检查点命令，`execution_codec.py` 提供 v1 journal 格式及完整请求摘要。
 
 历史回执通过 Session 日志前缀、当时 Run record/grant 重建。COMMIT 回复失联时抛 SessionCommitUnknownError 并允许按操作身份查询；重试同 key 返回原结果，旧许可不能写新事实。执行存储和 ADR 0053 的独立租约/心跳已可使用；AgentRuntime 显式注入见 ADR 0054，自动恢复编排见 ADR 0055。见 ADR 0052、教程 50 和示例 53。
 
 ## PostgreSQL 基础存储 ADR 0051
 
-`storage/postgres.py` 借用外部 pool 实现六方法 SessionStore；行锁、共享 prepare_* 和唯一约束保证同版本写入竞争，事件/版本/控制投影原子提交。读取与 fork 使用 repeatable-read，一份完整 v6 JSONB envelope 配合 generated columns 保持索引与内容一致。`postgres_migrations.py` 和显式 migrate CLI 使用 advisory lock、版本/checksum 与事务 DDL；SQL 随 wheel 发布，驱动属于可选 postgres extra。
+`storage/postgres/session.py` 借用外部 pool 实现六方法 SessionStore；行锁、共享 prepare_* 和唯一约束保证同版本写入竞争，事件/版本/控制投影原子提交。读取与 fork 使用 repeatable-read，一份完整 v6 JSONB envelope 配合 generated columns 保持索引与内容一致。`postgres/migrations.py` 和显式 migrate CLI 使用 advisory lock、版本/checksum 与事务 DDL；SQL 随 wheel 发布，驱动属于可选 postgres extra。
 
 基础存储仅提供 local 模式写入；distributed 标记拒绝无许可写及直接 fork。执行日志与 PG grant 由 ADR 0052 的独立端口提供，Redis/心跳已独立实现，Runtime 已显式接入，RecoveryWorker 由 ADR 0055 提供。见 [ADR 0051](adr/0051-postgres-session-store.md)、[教程 49](../tutorials/49-postgres-session-store.md)、示例 52 和三种 Store 的共享契约。
 
