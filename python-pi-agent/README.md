@@ -11,7 +11,7 @@
 
 ## 30 秒跑通
 
-在仓库根目录执行：
+Windows PowerShell，在仓库根目录执行：
 
 ```powershell
 py -3.11 -m venv .venv
@@ -22,7 +22,16 @@ python examples\01_minimal_loop.py
 python -m unittest discover -s tests -q
 ```
 
-Linux 对应 `python3.11 -m venv .venv` 与 `source .venv/bin/activate`，其余命令相同。
+Linux Bash，在仓库根目录执行：
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+cd python-pi-agent
+python -m pip install -e ".[dev,mcp]"
+python examples/01_minimal_loop.py
+python -m unittest discover -s tests -q
+```
 
 已经安装 `httpx` 依赖时，也可以不安装包、直接用源码目录运行：
 

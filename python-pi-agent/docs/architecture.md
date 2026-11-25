@@ -5,31 +5,28 @@
 ## 分层与依赖方向
 
 ```text
-domain.py / execution_domain.py                                     纯领域值对象，无 I/O
-        |
-ports.py                                                            运行时依赖的能力协议
-        |
-runtime/ (loop, session, control, compaction_orchestration, ...)    一次 run 的编排
-        |
-context/ storage/ observability/ tools/ providers/ plugins.py       各端口实现
-        |
-application/ (configuration, catalogs, builder, runtime, profiles)  组装与生命周期
-        |
-api.py                                                              稳定导入面
+domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.py
+                                      ^                        |
+                                      |                        v
+                    context/ storage/ observability/ tools/ providers/ plugins.py
 ```
 
-依赖只能向下（箭头反方向）：`domain` 不依赖任何上层，`ports` 只依赖领域，`runtime` 只依赖 domain 与 ports，`application` 才允许引用具体 Provider、Store 与配置。`tests/test_architecture.py` 用 AST 解析强制这条规则，覆盖 `TYPE_CHECKING` 与函数内导入，少数精确例外在同一测试中逐条登记（ADR 0043）。
+箭头表示导入依赖，图中展示主要契约与组装方向，不是完整导入图。`domain` 不依赖 ports 或 runtime，`execution_domain` 可依赖 domain 与稳定 errors；`ports` 只依赖这两个领域模块。`runtime` 通过端口消费能力，禁止引用 application、api、根包聚合对象和具体供应商客户端；具体 Provider、Store 与配置由 application 组装。
+
+当前 runtime 也直接使用包内协作模块：storage 的 writer、纯转换与校验，observability 的事件辅助，plugins 的插件容器，以及供应商无关的 providers.runtime。默认策略、派发辅助和时钟的额外导入按模块精确列在测试的 `_DEFAULTS` 中。能力目录不是一个统一禁止依赖 runtime 的层，例如 `plugins.py` 使用 `runtime.middleware.Middleware` 契约。
+
+`tests/test_architecture.py` 用 AST 检查 domain.py、_metadata.py、execution_domain.py、errors.py、ports.py、lease_clock.py、providers/dispatch.py 和 runtime/ 的静态导入，覆盖 `TYPE_CHECKING` 与函数内导入。它不扫描全部能力目录，也不追踪动态导入或传递依赖；具体允许项与例外见该测试和文末 ADR 0043 摘要。
 
 ## 每层做什么
 
-| 层 | 目录 | 职责 | 不允许 |
+| 层 | 目录 | 职责 | 依赖约束 |
 |---|---|---|---|
-| domain | `domain.py`、`execution_domain.py` | 消息、事件、Run、检查点、许可等值对象 | 依赖 ports、runtime 或任何 I/O |
-| ports | `ports.py` | `ModelProvider`、`Tool`、`SessionStore`、`EventSink`、Context/Compaction/Approval/Sandbox 等协议 | 出现具体供应商或存储实现 |
-| runtime | `runtime/` | Agent loop、Session、控制队列、压缩编排、工具调度、run 句柄 | 依赖 application、具体 Provider 或具体 Store |
-| capabilities | `context/`、`storage/`、`observability/`、`tools/`、`providers/`、`plugins.py` | 上下文策略、存储、事件与遥测、工具与沙箱、Provider 适配、插件容器 | 反向依赖 runtime 或 application |
-| application | `application/` | YAML 解析、Provider/Capability Catalog、Profile、Builder、Runtime facade、资源所有权 | 被 runtime 反向依赖，或把配置传进核心 |
-| api | `api.py` | 稳定导出面，`__all__` 有契约测试 | 导出内部接线或未定型的对象 |
+| domain | `domain.py`、`execution_domain.py` | 消息、事件、Run、检查点、许可等值对象 | 禁止依赖 ports、runtime 或任何 I/O |
+| ports | `ports.py` | `ModelProvider`、`Tool`、`SessionStore`、`EventSink`、Context/Compaction/Approval/Sandbox 等协议 | 只依赖领域模块，不引用具体供应商或存储实现 |
+| runtime | `runtime/` | Agent loop、Session、控制队列、压缩编排、工具调度、run 句柄 | 禁止依赖 application、具体 Provider 或具体 Store；包内协作和精确例外见上文 |
+| capabilities | `context/`、`storage/`、`observability/`、`tools/`、`providers/`、`plugins.py` | 上下文策略、存储、事件与遥测、工具与沙箱、Provider 适配、插件容器 | 按模块约束；`plugins.py` 使用 runtime 的 Middleware 契约，不能统一视为禁止依赖 runtime |
+| application | `application/` | YAML 解析、Provider/Capability Catalog、Profile、Builder、Runtime facade、资源所有权 | 禁止被 runtime 反向依赖，或把配置传进核心 |
+| api | `api.py` | 稳定导出面，`__all__` 有契约测试 | 不导出内部接线或未定型的对象 |
 
 ## 一次 run 的九个阶段
 
