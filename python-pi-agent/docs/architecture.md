@@ -1,125 +1,61 @@
 # Architecture
 
-## 评测超时、验证隔离与派发停止 ADR 0060
+本文描述**当前**结构：分层、一次 run 的路径、模块职责与关键不变量。每项设计的取舍、备选方案与验证方式见 [docs/adr/](adr/)；历次变更见 [CHANGELOG](../CHANGELOG.md)。文末「决策摘要」按主题记录历史决策，不属于当前架构说明。
 
-评测 Docker adapter 在容器内启动独立监督器：Bash 子进程组有单调时钟期限，TERM/KILL 与有界输出尾部；结构化超时转为原 ShellRunResult，不销毁工作区。监督器、传输或清理无法确认时关闭自有容器，取消也等待清理。进程组机制不承诺约束故意脱离进程组的对抗程序，enforcement 仍为 partial。
-
-AssertionVerifier 导出当前补丁，依次拥有原始和恢复补丁的临时环境，核对 image ID；验证结束或取消都关闭临时环境。每段执行期限由 EvaluationPolicy.verification_timeout_seconds 配置，默认 60 秒。超时结果包含阶段、期限、输出尾部、清理和工作区状态及补丁指纹；Python helper 尽力在监督器期限前输出堆栈。验证不允许改写候选副本，接受前再次比较工作区补丁，防止旧结果覆盖新状态。
-
-ManagedTaskEnvironment 在命令前后原子保存 last-known.patch.diff，锁住会写 Git index 的补丁导出；WorkspaceProvider 在逻辑记录前和实际物理调用前检查可用性，保持 bind_dispatch 的原 Hook。任务环境丢失或验证清理失败使派发门关闭，run_task 输出 environment_lost，保存最后已知补丁指纹而不生成假预测或恢复 checkpoint。标准工具结果仍通过原 durable 消息日志保存，不改 Agent loop、会话格式或分布式执行语义。见[ADR 0060](adr/0060-evaluation-timeout-recovery.md)与[教程 58](../tutorials/58-evaluation-timeout-recovery.md)。
-
-## 千问平台 Provider
-
-`provider.name: qianwen` 经原 YAML loader → QianwenSettings/Config → 默认 ProviderCatalog → Builder 进入原 Runtime。`model` 独立选择平台托管模型；所有平台共用原 `agent.yaml` 入口。适配器复用 Chat codec，将 thinking 转为 enable_thinking，回传历史思考并消费尾部 usage。严格检查 Finish/DONE；取消退出响应上下文，Builder 关闭自有客户端。循环、工具执行、durable log 与恢复格式不变。范围及离线证据见[教程 57](../tutorials/57-qianwen-provider.md)、[示例 60](../examples/60_qianwen_runtime.py)与 test_qianwen_provider.py。
-
-## 受限子会话 ADR 0059
-
-`application/subagents.py` 将委派封装为普通 Tool，使用最终授权的父 Components、SubagentProfile 和固定副作用上限收紧能力。每次创建本地内存 child Runtime，复用 StaticSessionSpecResolver、AgentSession 和同一 loop；父只持久化最终 ToolOutput。Profile 不能安装新能力，Gate continuation 依次执行 ceiling/父/子策略且只调用真实工具一次；子审批独立。
-
-可选 InvocationBindableTool 在实际工具 span 建立后得到调用局部 ToolInvocationScope；显式 ExecutionScope 贯穿子 Runtime/Session，传递深度与祖先 guard。模型通过原 bind_model_dispatch 检查，工具通过 dispatch_gate 检查；取消 abort 并等待子 Runtime，LeaseLostError 不转业务 ToolOutput。子不借父 writer，不成为独立分布式 Run；父恢复保留已提交结果，缺失项仍补 unknown。
-
-观察 envelope 的可选 RunParent 由委派事件转发器设置，现有 OTel 在 run_started 解析跨 Run 父工具 Span；子 usage 仅转发一次，父 AgentResult.usage 口径不变。默认只读、depth=1、steps=4，支持显式受限递归和 write/external 屏障；不含全树预算、子任务独立恢复或 OS 隔离。见 [ADR 0059](adr/0059-restricted-subagent-sessions.md)、[教程 56](../tutorials/56-restricted-subagents.md)和[示例 59](../examples/59_restricted_subagents.py)。
-
-## 工具并发波次 ADR 0058
-
-Components/Profile/Builder 显式配置 `max_concurrent_tool_calls`，默认 1 保留逐调用生命周期；SessionSpec 按值比较。N>1 顺序预检和审批，`runtime/tool_scheduler.py` 将连续 none/read 归为只读波次，write/external、未知声明和预检失败为单条边界。TaskGroup 拥有任务，Semaphore 同时限制执行与结果 Middleware；Tool/Gate/Hook 必须可重入。
-
-父协程在 TaskGroup 内按声明位置逐条通过原 committer 提交；可持久化已完成前缀，后续屏障须等待整波提交成功。单工具业务失败仍生成错误结果；取消、失租和存储错误取消并等待全部任务，异常组归一化保留可恢复错误分类。任务退出后才释放租约/工具资源。
-
-消息与 checkpoint 仍通过 `CommitToolResults + AppendExecutionMessages` 原子更新；不修改 schema、epoch fencing 或 unknown 恢复。未提交的内存结果不是事实，不自动重跑。应用恢复规格版本需包含 N。当前提供 1 vs N 配置与执行轨迹，P95 压测另属 Phase 4。见 [ADR 0058](adr/0058-ordered-concurrent-tool-waves.md)、[教程 55](../tutorials/55-concurrent-tool-waves.md)和[开发规格](design/phase-3a-concurrent-tool-scheduling.md)。
-
-## 存储后端归组 ADR 0057
-
-storage/ 保留共享格式、纯状态机与写入协调；PostgreSQL 的 Session/执行适配器、驱动、迁移器、CLI 和 SQL 归入 storage/postgres/。Memory、JSONL、内存租约与 Redis 租约保持单文件，各能力仍由原端口定义。
-
-旧 PG 模块和 CLI 直接删除，仓库导入与命令统一迁移；公开 API 不变。SQL 内容、版本/checksum、事务和运行语义保持不变，package-data 与资源定位同步调整。见 [ADR 0057](adr/0057-storage-backend-layout.md)和[目录导航](../src/pi_agent_py/storage/README.md)。
-
-## 统一开发环境与测量 ADR 0056
-
-Compose 提供带健康检查的回环 PG/Redis，仓库脚本 distributed_dev 显式编排启动、迁移、集成、示例与 benchmark。默认单测不启动服务，Redis 真实重启额外 opt in，默认 down 保留开发 PG volume。
-
-application/benchmark_report 定义强类型设置、样本与纯统计；recovery_benchmark 通过正式 Worker/Dispatcher/Builder/loop 注入四种 FakeProvider 故障；benchmark_cli 拥有独立 pool/client、随机 schema 与原子报告。计数和 trace 不参与执行授权，清理 shield/join 后才释放基础设施。核心 loop/SQL/schema 不变，PG bind_writer 的返回标注对齐 ExecutionWriter 端口。
-
-报告分开记录正确性、吞吐、完成/恢复延迟、冲突与失败，包含代码/驱动/服务版本、数据规模、资源和租约参数。恢复计时针对会释放许可的检查点中断，不包含进程死亡后的 TTL 等待；真实 kill/restart 正确性仍见故障矩阵。详见 [ADR 0056](adr/0056-distributed-dev-and-recovery-benchmark.md)、[教程 54](../tutorials/54-distributed-dev-benchmark.md)与[测量方法](benchmarks/recovery-methodology.md)。
-
-## 自动接管编排 ADR 0055
-
-`runtime/recovery.py::SessionRecoveryWorker` 通过执行存储、租约和 RecoveryDispatcher 端口进行有界候选扫描、同 Session 串行与跨 Session 并发。冷却/活跃排除在候选 LIMIT 前生效。每次取得 Redis 后仅 claim_next 一次，已领取回执交给 dispatcher；持久终态校验后报告完成。PG epoch 继续裁决跨 Worker 写权限。
-
-`application/recovery.py::RegisteredRecoveryDispatcher` 在心跳保护下按不可变 ref/hash 注册表重建新 Runtime，验证基础设施绑定，复用 Session 的 claimed 接缝与同一 loop。共享 checkpoint 校验/unknown 补偿防止重复 prompt、最终推理或原工具；配置拒绝持久失败，失租/瞬时错误保留可接管状态。临时 Runtime 关闭保留新接受的 queued follow-up。
-
-Builder.with_recovery 显式装配 dispatcher 和资源所有权，根 Runtime 拥有 Worker。关闭先扫描/接管，再 Session/基础设施；重复取消仍等待心跳与清理。事件只含安全关联信息，后台 failure 可查询并在关闭时报告。见 [ADR 0055](adr/0055-session-recovery-orchestration.md)、[教程 53](../tutorials/53-session-recovery-workers.md)、[故障矩阵](design/phase-1-recovery-fault-matrix.md)。配置身份/权限/workspace 的有效性由应用工厂验证；生产 HA 仍省略，条件化 benchmark 见 ADR 0056。
-
-## 分布式 Runtime 接线 ADR 0054
-
-Builder.with_distributed_execution 将显式执行存储、租约、配置与资源所有权传到 AgentSession。_DistributedSessionControl 复用 FIFO dispatcher/RunHandle，替换 admission、控制写入与恢复入口：普通 prompt/follow-up 均先持久接受，打开 Session 不再启动旧 follow-up 恢复路径。RuntimeSession.resume(run_id) 显式恢复；自动接管见 ADR 0055。
-
-`runtime/distributed_execution.py` 协调 Redis/PG 定向 claim_run、心跳和终态，`runtime/execution_writer.py` 绑定每次提交的 grant/完整摘要；同一 Agent loop 通过 assistant Finish、boundary、dispatch gate 与内部 resume 接缝继续原 Run。PG 锁内检查目标优先顺序，拒绝消耗其他 Run 的 attempt；旧 claim_next 不变。before_prompt 原子保存 system/user，awaiting_model 不重写 prompt，awaiting_boundary 使用已提交 assistant，终态结果按历史前缀重建。
-
-ModelDispatchHook/bind_dispatch 将检查带到实际重试前，作用域绑定不改变共享 provider；工具审批后再次检查。请求编号、总派发数与 attempt 持久连续；用量只覆盖当前 attempt。工具恢复共用 unknown 结果生成器，RepairToolTail 只授权新 Run 在 before_prompt 关闭旧终态的完整未决尾部。自动压缩使用 Run grant，手动压缩使用维护 grant 和相同心跳；模型压缩重试也检查派发门。
-
-完成通知在持久终态之后；失租/提交不确定保留可恢复检查点。配置摘要与数据源配对由应用注册，客户端由应用按所有权关闭。见 [ADR 0054](adr/0054-distributed-runtime-resume.md)、[教程 52](../tutorials/52-distributed-runtime-resume.md)和示例 55。
-
-## Redis 租约与受监督心跳 ADR 0053
-
-`storage/lease.py` 与 `storage/redis_lease.py` 实现 SessionLeaseManager，Redis 单 key Lua 比较 session/owner/claim/nonce 后续期或释放；PG 继续裁决最终 epoch。`lease_clock.py` 与 `testing_clock.py` 分离系统和手动时钟；客户端派发截止线使用单调时钟，跨服务 expires_at 只是 Unix 时间包络。驱动属于可选 redis extra，适配器借用客户端，不产生隐式连接和任务。
-
-`runtime/lease_heartbeat.py` 只依赖租约、窄 ExecutionGrantManager 和时钟端口。run 启动前重新验证 Redis → PG，随后 TaskGroup 拥有工作和心跳；失租/超时/异常关闭派发门、取消并等待工作。finalize 在心跳退出后有界提交终态，避免与清除 grant 竞争。最后有界比较释放 PG → Redis，重复取消也等待清理结束；清理错误进入事件和 cleanup_failures。应用拥有客户端资源，工作必须协作取消且每次新派发前 ensure_active。
-
-Redis 清空不允许绕过 PG 当前许可。心跳不自动产生 Run 终态，不撤销外部副作用；AgentRuntime 注入与显式 resume 由 ADR 0054 提供，自动恢复编排由 ADR 0055 提供。见 [ADR 0053](adr/0053-redis-leases-and-supervised-heartbeat.md)、[教程 51](../tutorials/51-redis-leases-heartbeat.md)和示例 54。
-
-## PostgreSQL 执行存储 ADR 0052
-
-`storage/postgres/execution.py` 实现 SessionExecutionStore 与绑定 writer。002 增加 Run journal、Run/检查点投影、幂等回执、队列计数和 active_run 外键。Session → Run 锁顺序内更新事件、控制、进度和回执；PG 在取得锁后读取时间并裁决 epoch。`execution_mutations.py` 校验实际模型历史与检查点命令，`execution_codec.py` 提供 v1 journal 格式及完整请求摘要。
-
-历史回执通过 Session 日志前缀、当时 Run record/grant 重建。COMMIT 回复失联时抛 SessionCommitUnknownError 并允许按操作身份查询；重试同 key 返回原结果，旧许可不能写新事实。执行存储和 ADR 0053 的独立租约/心跳已可使用；AgentRuntime 显式注入见 ADR 0054，自动恢复编排见 ADR 0055。见 ADR 0052、教程 50 和示例 53。
-
-## PostgreSQL 基础存储 ADR 0051
-
-`storage/postgres/session.py` 借用外部 pool 实现六方法 SessionStore；行锁、共享 prepare_* 和唯一约束保证同版本写入竞争，事件/版本/控制投影原子提交。读取与 fork 使用 repeatable-read，一份完整 v6 JSONB envelope 配合 generated columns 保持索引与内容一致。`postgres/migrations.py` 和显式 migrate CLI 使用 advisory lock、版本/checksum 与事务 DDL；SQL 随 wheel 发布，驱动属于可选 postgres extra。
-
-基础存储仅提供 local 模式写入；distributed 标记拒绝无许可写及直接 fork。执行日志与 PG grant 由 ADR 0052 的独立端口提供，Redis/心跳已独立实现，Runtime 已显式接入，RecoveryWorker 由 ADR 0055 提供。见 [ADR 0051](adr/0051-postgres-session-store.md)、[教程 49](../tutorials/49-postgres-session-store.md)、示例 52 和三种 Store 的共享契约。
-
-共享会话 codec（ADR 0050）：`storage/_codec.py` 独占 schema v6 事件/消息格式；JSONL 只处理文件 I/O，模型请求快照也改为依赖共享模块。字段、错误和编码字节语义保持不变。见教程 48、示例 51 与 test_session_codec。
-
-## 分布式执行契约切片 ADR 0049
-
-`execution_domain.py` 是与 domain 同层的纯领域模块，定义 RunSubmission、RunCheckpoint、ExecutionGrant、ExecutionAuthority、OperationIdentity 和独立 RunEvent。`storage/execution_transitions.py` 计算可持久化计划和 replay；Session sequence 与 Run revision 分开。普通 prompt 可生成 accepted 事实，control_delivered 不结束 Run；最终 assistant 后可从 boundary 完成，工具中断保留未决集合。
-
-`ports.py` 新增 SessionExecutionStore、ExecutionWriter、SessionLeaseManager；现有六方法 SessionStore 和 JSONL schema v6 不变。PG 将维护 epoch 与执行原子提交，Redis 仅作协调；执行存储由 ADR 0052 落地，受监督心跳由 ADR 0053 提供，Runtime 注入由 ADR 0054 提供。基础会话数据库适配器由 ADR 0051 提供。新端口由资源所有者显式装配，纯模块无生命周期副作用。详见 [ADR 0049](adr/0049-execution-journal-contracts.md)、[教程 47](../tutorials/47-execution-journal-contracts.md)和[开发规格](design/phase-1-distributed-session-storage.md)。
-
-## 当前边界
+## 分层与依赖方向
 
 ```text
-domain.py <- ports.py <- runtime/ <- application/ <- apps
-               ^           |             ^
-               |           ├── runtime/components.py resolves model-visible configuration
-               |           ├── context/strategies.py implements ContextStrategy
-               |           ├── context/compaction.py implements CompactionStrategy
-               |           ├── plugins.py assembles Tool / NextTurnHook
-               |           ├── tools/function.py adapts Python functions
-               |           ├── tools/approval.py and tools/gates.py enforce declared policy
-               |           ├── tools/validation.py validates tool arguments
-               |           ├── tools/shell.py consumes ShellExecutor as BashTool
-               |           └── tools/sandbox.py implements ProcessSandbox
-               |                         ├── application/profiles.py defines product defaults
-               |                         ├── application/lifecycle.py owns explicit cleanup
-               |                         └── application/builder.py builds AgentRuntime
-               ├── observability/events.py implements isolation, redaction, and buffering
-               ├── application/configuration.py parses explicit YAML and secret references
-               ├── providers/runtime.py composes routing, retry, backoff, and fallback
-               ├── storage/transitions.py provides pure state transitions
-               ├── storage/memory.py implements SessionStore
-               ├── storage/jsonl.py implements persistent SessionStore
-               ├── testing.py implements ModelProvider
-               ├── providers/_sse.py provides protocol-neutral SSE framing
-               ├── providers/_openai_compat.py provides Chat Completions codecs
-               ├── providers/_provider_support.py provides shared defaults and validation
-               ├── providers/deepseek.py implements ModelProvider
-               ├── providers/kimi.py implements ModelProvider
-               ├── providers/glm.py implements ModelProvider
-               └── providers/timicc_responses.py implements Responses ModelProvider
+domain.py / execution_domain.py                                     纯领域值对象，无 I/O
+        |
+ports.py                                                            运行时依赖的能力协议
+        |
+runtime/ (loop, session, control, compaction_orchestration, ...)    一次 run 的编排
+        |
+context/ storage/ observability/ tools/ providers/ plugins.py       各端口实现
+        |
+application/ (configuration, catalogs, builder, runtime, profiles)  组装与生命周期
+        |
+api.py                                                              稳定导入面
 ```
+
+依赖只能向下（箭头反方向）：`domain` 不依赖任何上层，`ports` 只依赖领域，`runtime` 只依赖 domain 与 ports，`application` 才允许引用具体 Provider、Store 与配置。`tests/test_architecture.py` 用 AST 解析强制这条规则，覆盖 `TYPE_CHECKING` 与函数内导入，少数精确例外在同一测试中逐条登记（ADR 0043）。
+
+## 每层做什么
+
+| 层 | 目录 | 职责 | 不允许 |
+|---|---|---|---|
+| domain | `domain.py`、`execution_domain.py` | 消息、事件、Run、检查点、许可等值对象 | 依赖 ports、runtime 或任何 I/O |
+| ports | `ports.py` | `ModelProvider`、`Tool`、`SessionStore`、`EventSink`、Context/Compaction/Approval/Sandbox 等协议 | 出现具体供应商或存储实现 |
+| runtime | `runtime/` | Agent loop、Session、控制队列、压缩编排、工具调度、run 句柄 | 依赖 application、具体 Provider 或具体 Store |
+| capabilities | `context/`、`storage/`、`observability/`、`tools/`、`providers/`、`plugins.py` | 上下文策略、存储、事件与遥测、工具与沙箱、Provider 适配、插件容器 | 反向依赖 runtime 或 application |
+| application | `application/` | YAML 解析、Provider/Capability Catalog、Profile、Builder、Runtime facade、资源所有权 | 被 runtime 反向依赖，或把配置传进核心 |
+| api | `api.py` | 稳定导出面，`__all__` 有契约测试 | 导出内部接线或未定型的对象 |
+
+## 一次 run 的九个阶段
+
+| # | 阶段 | 代码位置 | 可观察证据 |
+|---|---|---|---|
+| 1 | 接收输入并入队 | `runtime/control.py`、`runtime/session.py` | `run_started`、durable `control_*` |
+| 2 | 组装模型上下文 | `context/strategies.py` | `context_prepared`（只含计数） |
+| 3 | 发起模型请求 | `providers/runtime.py` | `model_request_started`、request/attempt |
+| 4 | 消费流式事件 | `runtime/loop.py` | `text_delta`、`thinking_delta` |
+| 5 | 完成并提交 assistant | `runtime/loop.py` | durable `message_committed` |
+| 6 | 校验与调度工具 | `tools/validation.py`、`tools/approval.py`、`tools/gates.py`、`runtime/tool_scheduler.py` | `tool_execution_*` |
+| 7 | 执行工具并回填结果 | `runtime/loop.py` | durable tool message |
+| 8 | 判断继续、重试或压缩 | `runtime/compaction_orchestration.py`、`NextTurnHook` | `compaction_evaluated`、`context_compacted` |
+| 9 | 进入 settled | `runtime/session.py`、`observability/_session_events.py` | `run_completed` / `run_failed` / `run_cancelled`，随后 `run_settled` |
+
+## 读代码的五个入口
+
+1. `runtime/loop.py`：一次 run 的模型与工具循环。
+2. `storage/transitions.py`：durable event 如何纯计算出新的 Session 状态。
+3. `runtime/session.py` 与 `storage/_writer.py`：历史恢复与逐消息提交。
+4. `application/builder.py`：配置、Catalog、Profile、Provider 与 Store 如何组成 Runtime。
+5. `testing.py`：没有真实模型时如何确定性地验证上面四层。
+
+## 核心模块职责
+
+以下是最先需要读的模块。分布式执行、评测、MCP 与 workspace 传输等专题模块列在文末决策摘要及对应 ADR 中。
 
 - `domain.py` 只包含无 I/O 的值对象。
 - `ports.py` 定义核心运行时所需能力，不提供供应商实现。
@@ -164,7 +100,7 @@ domain.py <- ports.py <- runtime/ <- application/ <- apps
 - `tools/sandbox.py` 提供真正的 `ProcessSandbox` Provider；首个实现通过 Docker 隔离 workspace Shell。
 - `plugins.py` 提供显式、事务化的 `PluginHost`，把 Tool、Hook 与 cleanup 组合成不可变能力快照。
 
-## 功能目录
+## 目录约束
 
 应用配置、Catalog、Profile、Builder、Runtime facade、观察接线与资源清理集中在 `application/`，Bash 注册位于 `application/capabilities/bash.py`。`application/__init__.py` 与 `application/capabilities/__init__.py` 仅提供目录说明；导入不会隐式注册能力。组件规格位于 `runtime/components.py`，Session 规格位于 `runtime/session_spec.py`，由运行时和应用层共同消费。旧根模块已删除，稳定 API 和根包导出直接引用新定义；API 过渡逻辑仍按原契约保留，后续独立清理。
 
@@ -174,7 +110,9 @@ domain.py <- ports.py <- runtime/ <- application/ <- apps
 
 模型请求的路由、重试与 attempt 观察归入 `providers/runtime.py`，消费 run 的句柄归入 `runtime/run_handle.py`。迁移后原具体模块与临时归组模块 `tools/core.py` 已删除，稳定入口 `pi_agent_py.api` 与根包公开对象直接引用新定义。路径映射列在 CHANGELOG，教程、示例和下游示范代码在后续任务调整。
 
-## 状态模型
+## 关键不变量
+
+### 状态模型
 
 当前 durable event log 是会话事实来源，`SessionSnapshot.messages` 是通过 replay 得到的模型可见状态投影。用户消息在请求前提交；assistant 消息只有在收到明确的 `Finish` 后才提交。流式文本和 thinking delta 立即通过 live event 暴露；完成后的 thinking 单独保存在 `Message.thinking`。`Message.provider_state` 保存 provider-owned JSON item，用于 `store: false` 的协议续接；runtime 深拷贝并持久化它，但不把它放入 observer payload，避免 encrypted reasoning content 进入普通日志。其他 Provider 必须忽略不属于自己的 state。
 
@@ -260,7 +198,7 @@ SessionSpec 的 metadata 保存为独立 JSON 快照，暴露在 RuntimeSession.
 - 插件拦截 Hook 失败关闭；观察型 EventSink 由 runtime 隔离失败，不得改变控制流。
 - 日志适配器只能消费事件副本；脱敏不得修改模型可见消息或 durable state。
 - BufferedEventSink 是可丢失的观察队列，不能承载恢复、审计或业务提交事实。
-- runtime 顺序执行工具；并行策略要等资源隔离与取消语义稳定后再加入。
+- runtime 默认逐调用串行执行工具；`max_concurrent_tool_calls` 显式开启只读波次，write/external 保持独占（ADR 0058）。
 - ApprovalPolicy 只作决定，ToolExecutionGate 消费声明式策略；用户批准不会自动扩大 effect/tool allowlist。
 - ProcessSandbox 只运行进程请求，不接收任意 Python Tool；隔离 Provider 不可用时必须 fail closed。
 - ToolExecutionContext 是运行时快照而非 durable fact；跨进程人工审批需要独立持久状态机。
@@ -270,7 +208,103 @@ Middleware 通过 Profile factory、Builder.with_middleware 或 PluginAPI.regist
 
 PluginAPI.event_sink 只读借用 Host 的隔离观察端口，插件不拥有其关闭权。ToolExecutionContext 的 run_id/turn_id 从活动 run 显式传给审批、Gate、handler 和结果 Hook，可跨 worker 任务传递；它们不是新增 durable fact。工具外层超时明确提示结果可能未知，不授权自动重试。详见 ADR 0035。
 
-## MCP 工具适配（阶段 1）
+## 决策摘要
+
+按主题分组的历次设计决策。取舍、备选方案与验证方式见对应 ADR；这不是当前架构说明。
+
+**执行、恢复与分布式（ADR 0049–0060）**
+
+### 评测超时、验证隔离与派发停止 ADR 0060
+
+评测 Docker adapter 在容器内启动独立监督器：Bash 子进程组有单调时钟期限，TERM/KILL 与有界输出尾部；结构化超时转为原 ShellRunResult，不销毁工作区。监督器、传输或清理无法确认时关闭自有容器，取消也等待清理。进程组机制不承诺约束故意脱离进程组的对抗程序，enforcement 仍为 partial。
+
+AssertionVerifier 导出当前补丁，依次拥有原始和恢复补丁的临时环境，核对 image ID；验证结束或取消都关闭临时环境。每段执行期限由 EvaluationPolicy.verification_timeout_seconds 配置，默认 60 秒。超时结果包含阶段、期限、输出尾部、清理和工作区状态及补丁指纹；Python helper 尽力在监督器期限前输出堆栈。验证不允许改写候选副本，接受前再次比较工作区补丁，防止旧结果覆盖新状态。
+
+ManagedTaskEnvironment 在命令前后原子保存 last-known.patch.diff，锁住会写 Git index 的补丁导出；WorkspaceProvider 在逻辑记录前和实际物理调用前检查可用性，保持 bind_dispatch 的原 Hook。任务环境丢失或验证清理失败使派发门关闭，run_task 输出 environment_lost，保存最后已知补丁指纹而不生成假预测或恢复 checkpoint。标准工具结果仍通过原 durable 消息日志保存，不改 Agent loop、会话格式或分布式执行语义。见[ADR 0060](adr/0060-evaluation-timeout-recovery.md)与[教程 58](../tutorials/58-evaluation-timeout-recovery.md)。
+
+### 千问平台 Provider
+
+`provider.name: qianwen` 经原 YAML loader → QianwenSettings/Config → 默认 ProviderCatalog → Builder 进入原 Runtime。`model` 独立选择平台托管模型；所有平台共用原 `agent.yaml` 入口。适配器复用 Chat codec，将 thinking 转为 enable_thinking，回传历史思考并消费尾部 usage。严格检查 Finish/DONE；取消退出响应上下文，Builder 关闭自有客户端。循环、工具执行、durable log 与恢复格式不变。范围及离线证据见[教程 57](../tutorials/57-qianwen-provider.md)、[示例 60](../examples/60_qianwen_runtime.py)与 test_qianwen_provider.py。
+
+### 受限子会话 ADR 0059
+
+`application/subagents.py` 将委派封装为普通 Tool，使用最终授权的父 Components、SubagentProfile 和固定副作用上限收紧能力。每次创建本地内存 child Runtime，复用 StaticSessionSpecResolver、AgentSession 和同一 loop；父只持久化最终 ToolOutput。Profile 不能安装新能力，Gate continuation 依次执行 ceiling/父/子策略且只调用真实工具一次；子审批独立。
+
+可选 InvocationBindableTool 在实际工具 span 建立后得到调用局部 ToolInvocationScope；显式 ExecutionScope 贯穿子 Runtime/Session，传递深度与祖先 guard。模型通过原 bind_model_dispatch 检查，工具通过 dispatch_gate 检查；取消 abort 并等待子 Runtime，LeaseLostError 不转业务 ToolOutput。子不借父 writer，不成为独立分布式 Run；父恢复保留已提交结果，缺失项仍补 unknown。
+
+观察 envelope 的可选 RunParent 由委派事件转发器设置，现有 OTel 在 run_started 解析跨 Run 父工具 Span；子 usage 仅转发一次，父 AgentResult.usage 口径不变。默认只读、depth=1、steps=4，支持显式受限递归和 write/external 屏障；不含全树预算、子任务独立恢复或 OS 隔离。见 [ADR 0059](adr/0059-restricted-subagent-sessions.md)、[教程 56](../tutorials/56-restricted-subagents.md)和[示例 59](../examples/59_restricted_subagents.py)。
+
+### 工具并发波次 ADR 0058
+
+Components/Profile/Builder 显式配置 `max_concurrent_tool_calls`，默认 1 保留逐调用生命周期；SessionSpec 按值比较。N>1 顺序预检和审批，`runtime/tool_scheduler.py` 将连续 none/read 归为只读波次，write/external、未知声明和预检失败为单条边界。TaskGroup 拥有任务，Semaphore 同时限制执行与结果 Middleware；Tool/Gate/Hook 必须可重入。
+
+父协程在 TaskGroup 内按声明位置逐条通过原 committer 提交；可持久化已完成前缀，后续屏障须等待整波提交成功。单工具业务失败仍生成错误结果；取消、失租和存储错误取消并等待全部任务，异常组归一化保留可恢复错误分类。任务退出后才释放租约/工具资源。
+
+消息与 checkpoint 仍通过 `CommitToolResults + AppendExecutionMessages` 原子更新；不修改 schema、epoch fencing 或 unknown 恢复。未提交的内存结果不是事实，不自动重跑。应用恢复规格版本需包含 N。当前提供 1 vs N 配置与执行轨迹，P95 压测另属 Phase 4。见 [ADR 0058](adr/0058-ordered-concurrent-tool-waves.md)、[教程 55](../tutorials/55-concurrent-tool-waves.md)和[开发规格](design/phase-3a-concurrent-tool-scheduling.md)。
+
+### 存储后端归组 ADR 0057
+
+storage/ 保留共享格式、纯状态机与写入协调；PostgreSQL 的 Session/执行适配器、驱动、迁移器、CLI 和 SQL 归入 storage/postgres/。Memory、JSONL、内存租约与 Redis 租约保持单文件，各能力仍由原端口定义。
+
+旧 PG 模块和 CLI 直接删除，仓库导入与命令统一迁移；公开 API 不变。SQL 内容、版本/checksum、事务和运行语义保持不变，package-data 与资源定位同步调整。见 [ADR 0057](adr/0057-storage-backend-layout.md)和[目录导航](../src/pi_agent_py/storage/README.md)。
+
+### 统一开发环境与测量 ADR 0056
+
+Compose 提供带健康检查的回环 PG/Redis，仓库脚本 distributed_dev 显式编排启动、迁移、集成、示例与 benchmark。默认单测不启动服务，Redis 真实重启额外 opt in，默认 down 保留开发 PG volume。
+
+application/benchmark_report 定义强类型设置、样本与纯统计；recovery_benchmark 通过正式 Worker/Dispatcher/Builder/loop 注入四种 FakeProvider 故障；benchmark_cli 拥有独立 pool/client、随机 schema 与原子报告。计数和 trace 不参与执行授权，清理 shield/join 后才释放基础设施。核心 loop/SQL/schema 不变，PG bind_writer 的返回标注对齐 ExecutionWriter 端口。
+
+报告分开记录正确性、吞吐、完成/恢复延迟、冲突与失败，包含代码/驱动/服务版本、数据规模、资源和租约参数。恢复计时针对会释放许可的检查点中断，不包含进程死亡后的 TTL 等待；真实 kill/restart 正确性仍见故障矩阵。详见 [ADR 0056](adr/0056-distributed-dev-and-recovery-benchmark.md)、[教程 54](../tutorials/54-distributed-dev-benchmark.md)与[测量方法](benchmarks/recovery-methodology.md)。
+
+### 自动接管编排 ADR 0055
+
+`runtime/recovery.py::SessionRecoveryWorker` 通过执行存储、租约和 RecoveryDispatcher 端口进行有界候选扫描、同 Session 串行与跨 Session 并发。冷却/活跃排除在候选 LIMIT 前生效。每次取得 Redis 后仅 claim_next 一次，已领取回执交给 dispatcher；持久终态校验后报告完成。PG epoch 继续裁决跨 Worker 写权限。
+
+`application/recovery.py::RegisteredRecoveryDispatcher` 在心跳保护下按不可变 ref/hash 注册表重建新 Runtime，验证基础设施绑定，复用 Session 的 claimed 接缝与同一 loop。共享 checkpoint 校验/unknown 补偿防止重复 prompt、最终推理或原工具；配置拒绝持久失败，失租/瞬时错误保留可接管状态。临时 Runtime 关闭保留新接受的 queued follow-up。
+
+Builder.with_recovery 显式装配 dispatcher 和资源所有权，根 Runtime 拥有 Worker。关闭先扫描/接管，再 Session/基础设施；重复取消仍等待心跳与清理。事件只含安全关联信息，后台 failure 可查询并在关闭时报告。见 [ADR 0055](adr/0055-session-recovery-orchestration.md)、[教程 53](../tutorials/53-session-recovery-workers.md)、[故障矩阵](design/phase-1-recovery-fault-matrix.md)。配置身份/权限/workspace 的有效性由应用工厂验证；生产 HA 仍省略，条件化 benchmark 见 ADR 0056。
+
+### 分布式 Runtime 接线 ADR 0054
+
+Builder.with_distributed_execution 将显式执行存储、租约、配置与资源所有权传到 AgentSession。_DistributedSessionControl 复用 FIFO dispatcher/RunHandle，替换 admission、控制写入与恢复入口：普通 prompt/follow-up 均先持久接受，打开 Session 不再启动旧 follow-up 恢复路径。RuntimeSession.resume(run_id) 显式恢复；自动接管见 ADR 0055。
+
+`runtime/distributed_execution.py` 协调 Redis/PG 定向 claim_run、心跳和终态，`runtime/execution_writer.py` 绑定每次提交的 grant/完整摘要；同一 Agent loop 通过 assistant Finish、boundary、dispatch gate 与内部 resume 接缝继续原 Run。PG 锁内检查目标优先顺序，拒绝消耗其他 Run 的 attempt；旧 claim_next 不变。before_prompt 原子保存 system/user，awaiting_model 不重写 prompt，awaiting_boundary 使用已提交 assistant，终态结果按历史前缀重建。
+
+ModelDispatchHook/bind_dispatch 将检查带到实际重试前，作用域绑定不改变共享 provider；工具审批后再次检查。请求编号、总派发数与 attempt 持久连续；用量只覆盖当前 attempt。工具恢复共用 unknown 结果生成器，RepairToolTail 只授权新 Run 在 before_prompt 关闭旧终态的完整未决尾部。自动压缩使用 Run grant，手动压缩使用维护 grant 和相同心跳；模型压缩重试也检查派发门。
+
+完成通知在持久终态之后；失租/提交不确定保留可恢复检查点。配置摘要与数据源配对由应用注册，客户端由应用按所有权关闭。见 [ADR 0054](adr/0054-distributed-runtime-resume.md)、[教程 52](../tutorials/52-distributed-runtime-resume.md)和示例 55。
+
+### Redis 租约与受监督心跳 ADR 0053
+
+`storage/lease.py` 与 `storage/redis_lease.py` 实现 SessionLeaseManager，Redis 单 key Lua 比较 session/owner/claim/nonce 后续期或释放；PG 继续裁决最终 epoch。`lease_clock.py` 与 `testing_clock.py` 分离系统和手动时钟；客户端派发截止线使用单调时钟，跨服务 expires_at 只是 Unix 时间包络。驱动属于可选 redis extra，适配器借用客户端，不产生隐式连接和任务。
+
+`runtime/lease_heartbeat.py` 只依赖租约、窄 ExecutionGrantManager 和时钟端口。run 启动前重新验证 Redis → PG，随后 TaskGroup 拥有工作和心跳；失租/超时/异常关闭派发门、取消并等待工作。finalize 在心跳退出后有界提交终态，避免与清除 grant 竞争。最后有界比较释放 PG → Redis，重复取消也等待清理结束；清理错误进入事件和 cleanup_failures。应用拥有客户端资源，工作必须协作取消且每次新派发前 ensure_active。
+
+Redis 清空不允许绕过 PG 当前许可。心跳不自动产生 Run 终态，不撤销外部副作用；AgentRuntime 注入与显式 resume 由 ADR 0054 提供，自动恢复编排由 ADR 0055 提供。见 [ADR 0053](adr/0053-redis-leases-and-supervised-heartbeat.md)、[教程 51](../tutorials/51-redis-leases-heartbeat.md)和示例 54。
+
+### PostgreSQL 执行存储 ADR 0052
+
+`storage/postgres/execution.py` 实现 SessionExecutionStore 与绑定 writer。002 增加 Run journal、Run/检查点投影、幂等回执、队列计数和 active_run 外键。Session → Run 锁顺序内更新事件、控制、进度和回执；PG 在取得锁后读取时间并裁决 epoch。`execution_mutations.py` 校验实际模型历史与检查点命令，`execution_codec.py` 提供 v1 journal 格式及完整请求摘要。
+
+历史回执通过 Session 日志前缀、当时 Run record/grant 重建。COMMIT 回复失联时抛 SessionCommitUnknownError 并允许按操作身份查询；重试同 key 返回原结果，旧许可不能写新事实。执行存储和 ADR 0053 的独立租约/心跳已可使用；AgentRuntime 显式注入见 ADR 0054，自动恢复编排见 ADR 0055。见 ADR 0052、教程 50 和示例 53。
+
+### PostgreSQL 基础存储 ADR 0051
+
+`storage/postgres/session.py` 借用外部 pool 实现六方法 SessionStore；行锁、共享 prepare_* 和唯一约束保证同版本写入竞争，事件/版本/控制投影原子提交。读取与 fork 使用 repeatable-read，一份完整 v6 JSONB envelope 配合 generated columns 保持索引与内容一致。`postgres/migrations.py` 和显式 migrate CLI 使用 advisory lock、版本/checksum 与事务 DDL；SQL 随 wheel 发布，驱动属于可选 postgres extra。
+
+基础存储仅提供 local 模式写入；distributed 标记拒绝无许可写及直接 fork。执行日志与 PG grant 由 ADR 0052 的独立端口提供，Redis/心跳已独立实现，Runtime 已显式接入，RecoveryWorker 由 ADR 0055 提供。见 [ADR 0051](adr/0051-postgres-session-store.md)、[教程 49](../tutorials/49-postgres-session-store.md)、示例 52 和三种 Store 的共享契约。
+
+共享会话 codec（ADR 0050）：`storage/_codec.py` 独占 schema v6 事件/消息格式；JSONL 只处理文件 I/O，模型请求快照也改为依赖共享模块。字段、错误和编码字节语义保持不变。见教程 48、示例 51 与 test_session_codec。
+
+### 分布式执行契约切片 ADR 0049
+
+`execution_domain.py` 是与 domain 同层的纯领域模块，定义 RunSubmission、RunCheckpoint、ExecutionGrant、ExecutionAuthority、OperationIdentity 和独立 RunEvent。`storage/execution_transitions.py` 计算可持久化计划和 replay；Session sequence 与 Run revision 分开。普通 prompt 可生成 accepted 事实，control_delivered 不结束 Run；最终 assistant 后可从 boundary 完成，工具中断保留未决集合。
+
+`ports.py` 新增 SessionExecutionStore、ExecutionWriter、SessionLeaseManager；现有六方法 SessionStore 和 JSONL schema v6 不变。PG 将维护 epoch 与执行原子提交，Redis 仅作协调；执行存储由 ADR 0052 落地，受监督心跳由 ADR 0053 提供，Runtime 注入由 ADR 0054 提供。基础会话数据库适配器由 ADR 0051 提供。新端口由资源所有者显式装配，纯模块无生命周期副作用。详见 [ADR 0049](adr/0049-execution-journal-contracts.md)、[教程 47](../tutorials/47-execution-journal-contracts.md)和[开发规格](design/phase-1-distributed-session-storage.md)。
+
+**工具、工作区与评测（ADR 0034–0048）**
+
+### MCP 工具适配（阶段 1）
 
 `tools/mcp/contracts.py` 定义 SDK 无关 DTO、Connector/Endpoint 和连接策略；`plugin.py` 在 build 时先检查全部精确目标授权，再打开连接、立即登记 cleanup、发现目录并按显式原名 allowlist 预检。PluginHost 原子发布普通 McpTool；失败、冲突或取消逆序关闭。应用把同一 SchemaValidator 交给插件和 Builder，不修改 Agent loop。
 
@@ -278,40 +312,35 @@ McpTool 始终声明 external、要求审批且不可安全重试/重放。稳�
 
 `testing.FakeMcpConnector/FakeMcpEndpoint` 验证发现至模型续轮、回滚与并发取消隔离，无 SDK/网络。SDK owner、stdio/HTTP、分页、有限队列、wire 预算、凭据解析及 YAML/facade 接线尚未实现；当前解析后预算不能替代原始读取限制。见 [ADR 0036](adr/0036-mcp-fake-tool-slice.md)。
 
-## MCP SDK owner 与 stdio（阶段 2）
+### MCP SDK owner 与 stdio（阶段 2）
 
 OwnedMcpEndpoint 在同一 owner 任务持有 SDK 上下文，以有界队列和请求子任务处理取消；build/run/close 可以来自不同任务。SdkMcpConnector 延迟加载固定 SDK 2.3.0，协商 modern/legacy；Session.send_request 单次提交工具操作，完整分页后固定快照。拒绝发生于发送前时结果为 not_started；协议/目录失效要求重建。stdio 精确 argv、显式 env、丢弃 stderr，owner Context 内的 SDK 日志过滤器在关闭时撤销。默认 cleanup grace 调整为 10 秒，owner 清理为 8 秒；实际 Windows 进程树退出有显式本地集成证据。HTTP 与 wire 预算仍待阶段 3，见 [ADR 0037](adr/0037-mcp-sdk-owner-and-stdio.md)。
 
-## Streamable HTTP（阶段 3）
+### Streamable HTTP（阶段 3）
 
 同一个 SDK owner 显式拥有独立 httpx2 client 与受限 transport。默认 HTTPS，loopback 明文开发另需许可；TLS 保持验证，不继承环境代理/认证。SDK 解码前限制 Content-Length、流累计字节和单 SSE event，拒绝压缩、重定向及网络恢复；解析后预算仍独立执行。预接收拒绝转成固定 SDK 错误响应，流错误转成 StreamError，再由本地 fault 恢复分类，避免污染 task group/关闭。JSON/SSE、modern/legacy 与失败后正常释放均由 loopback 集成验证，见 [ADR 0038](adr/0038-mcp-streamable-http-budgets.md)。
 
-## YAML MCP capability（阶段 4）
+### YAML MCP capability（阶段 4）
 
 application/capabilities/mcp.py 纯解析非秘密 Settings，显式注册 CapabilityCatalog。command/cwd 相对配置目录规范化，args 原样；env/header 只保存引用。应用借用 SecretResolver、共享 SchemaValidator 和精确连接策略，工厂先解析所有引用/验证头，再复用 mcp_plugin 的全部目标预检与事务。默认 Catalog 不变，无自动 SDK 导入或环境读取。稳定 api 导出 DTO/端口、SDK connector/options、Tool 和配置工厂，不暴露 SDK 类型，见 [ADR 0039](adr/0039-configured-mcp-capability.md)。
 
-
-## Python 工具默认值绑定
+### Python 工具默认值绑定
 
 `tools/decorator.py` 在定义时以生成的参数 schema 校验有限 JSON 默认值；失败为保留 cause 的 TypeError。DecoratedTool 保存与原函数/schema 标注分离的私有默认值快照，执行时只为省略参数复制默认值，再走已有类型转换。显式值、模型 ToolCall、审批上下文与 durable 参数不变；原函数直接调用和 MCP schema default 的语义不变。该绑定不引入新端口或主循环分支，见 ADR 0034、教程 33。
 
-
-## 工具定义快照
+### 工具定义快照
 
 ToolDefinition.input_schema 保存有限 JSON 的隔离 Mapping，嵌套读取值为独立副本。Agent 构造时通过私有 Tool 绑定捕获单一定义，供模型声明、校验、审批、Gate、context 和超时使用；执行委托原 handler，不复制活资源。捕获后的重名立即拒绝，更新需要新 Agent；AgentSession 继续在每个 run 的 Agent 组装点捕获契约。见 ADR 0040、第三章教程与示例 41。
 
-
-## WorkspaceFiles 与 read
+### WorkspaceFiles 与 read
 
 WorkspaceReadRequest/WorkspaceReadLimits/WorkspaceReadResult 是纯领域契约；ports.WorkspaceFiles 先提供 read_text。ReadTool 只依赖端口，testing.InMemoryWorkspaceFiles 与 tools.workspace.sandbox_backend.SandboxedWorkspaceFiles 复用有界 UTF-8 页投影，后者借用 ProcessSandbox 执行固定 argv、只读 /workspace、逐组件 no-follow 和有限读取。路径/页/文件预算及安全错误在能力边界落实，完整原字节版本和 next_offset 进入 tool result。借用服务无后台资源，插件注册由 Host 释放；无新 loop 分支或 YAML 自动注册。见 ADR 0041、第 39 章与示例 42。
 
-
-## Workspace 修改与查询
+### Workspace 修改与查询
 
 WorkspaceFiles 保留 read_text；WorkspaceMutations/WorkspaceQueries 是可选端口，原只读适配器不被强制扩展。WriteTool/EditTool/LsTool/FindTool/GrepTool 与后端集中在 tools/workspace/；内存服务和固定 Linux helper 共用纯匹配/查询规则。修改需 allow_write 和审批，实例锁持有至执行/故障清理结束，同目录临时文件排他发布或原子替换；expected_version 不等于跨进程 CAS。ProcessSandbox 仅增加隐藏 repr 的 bytes stdin，Docker 并发发送与捕获，不改 loop/Store/Provider。查询默认有界 glob/字面量，截断与跳过数量进入 durable result。见 ADR 0042、教程 40、示例 43。
 
-
-## 契约归属与可执行依赖边界（ADR 0043）
+### 契约归属与可执行依赖边界（ADR 0043）
 
 基础模型策略契约 ProviderCandidate、AttemptFailure、RetryDecision、RetryAction 与 RetryPolicy/BackoffStrategy/RoutePolicy 同在 ports.py。ProviderCandidate 持有 ModelProvider，因此属于端口契约而非纯领域对象。providers/runtime.py 只消费这些契约并实现请求组合；旧的同名模块属性已移除。SessionSpecResolver 与 SessionSpec、StaticSessionSpecResolver 同属 runtime/session_spec.py，应用组装层直接消费它们，ports 不再类型引用 runtime。
 
@@ -321,7 +350,7 @@ runtime 不消费 application、api、根包聚合对象或具体供应商；pro
 
 契约迁移不创建资源或改变 owned/borrowed、事件、重试、取消与 durable 语义。mypy 显式覆盖 session_spec、components、middleware、providers.runtime；其余 application/运行模块按后续独立基线扩展。见教程 41、test_port_contracts 与现有模型/会话回归。
 
-## 模型请求快照（ADR 0044）
+### 模型请求快照（ADR 0044）
 
 ModelRequestTarget 与 RecordedModelRequest 属于 domain；ModelRequestStore 属于 ports。providers/recording.py 在 ModelProvider.stream 入口捕获最终消息、工具定义与 ProviderRequestContext，必须先提交快照再调用借用的 Provider。它位于 ContextStrategy、请求中间件和 Session 插件的变换之后，既可接入 Agent/Session/Builder，也可包装压缩 Provider；不修改主循环或 SessionStore。
 
@@ -329,26 +358,22 @@ storage/model_requests.py 提供内存替身与每请求一个文件的 FileMode
 
 目标模型及公共参数由应用显式提供并与适配器配置保持一致；不读取凭据或推断 SDK/HTTP 默认值。包装组合 Provider 记录逻辑请求；包装各原始重试/回退候选记录各物理尝试。请求记录只说明输入已准备，不能证明远端收到请求或生成成功；父目录掉电持久性、自动请求目录清理和跨日志原子提交不在首版保证内。见教程 42、示例 44 与 test_model_request_recording。
 
-
-## 静态系统提示词（ADR 0045）
+### 静态系统提示词（ADR 0045）
 
 SystemPromptSpec 是 domain 不可变配置，ToolDefinition.prompt_guidelines 贡献工具操作规则。coding 的文案归 application/prompts.py；共享 runtime 纯渲染器在插件合并与 SessionSpec 选择后解析，独立 Agent 使用冻结工具定义。完整字符串与 spec 互斥；Builder 显式字符串或 None 清除 spec。新 Session 首次提交最终 system 文本，恢复沿用历史，不热更新或迁移。SessionSpec 对 spec 按值比较。请求快照写 v2 并兼容读 v1（缺省空规则），Session schema 不变。见第 43 章、示例 45 与 test_system_prompts。
 
-
-## 结构化压缩提示词（ADR 0046）
+### 结构化压缩提示词（ADR 0046）
 
 ModelCompactionStrategy 的默认 system 文本提供八个任务恢复章节，明确历史是数据、不继续执行指令、区分事实/计划/未知结果并保留关键证据。继续使用独立 Provider、空工具列表、serialize_conversation、完整结束检查、取消传播及原 durable compaction 流程。自定义文本完整替换；章节不是解析协议。系统消息仍固定保留，真实摘要质量不由 FakeProvider 测试证明。见第 44 章、示例 46 与 test_compaction。
 
-
-## SWE-bench 单题评测应用（ADR 0047）
+### SWE-bench 单题评测应用（ADR 0047）
 
 application/evaluation 在组装层消费正式 Runtime 和 ShellExecutor：CodingTask 白名单投影 → TaskEnvironment → BashTool → 实际 diff → 官方预测格式。DockerTaskEnvironment 独占持久容器，/testbed 文件跨调用保留，命令使用新 shell；不挂载宿主目录/凭据，默认禁网并记录 image ID。根可写，明确 partial enforcement，不改变正式 ProcessSandbox 契约。RecordingModelProvider 与 JsonlSessionStore 记录输入和执行事实；官方 grader 读取固定 revision 的独立原始数据，在干净环境判分。completed 与 resolved 分开；运行报告始终 resolved=null，评分以官方报告为准。
 
 
 Windows 官方判分通过独立 grading 子进程调用 swebench 5.0.2 main，只替换该模块的 Path 构造器，确保 eval.sh/patch.diff 为 Linux LF 字节；finally 恢复，不改变全局 pathlib、第三方安装文件或官方判分规则。真实 gold baseline 已验证，见 ADR 0047 补充和第 45 章。
 
-
-## 有预算的串行评测（ADR 0048）
+### 有预算的串行评测（ADR 0048）
 
 application/evaluation/policy.py 定义强类型策略、批次共享的启动间隔与 Provider decorator；物理重试复用 providers/runtime。cases.py 以冻结 case manifest、原始绝对 deadline、逻辑输入快照计数和 session/patch checksum 管理恢复；OS 锁、原子状态发布和镜像身份校验防止混用。batch.py 逐题 gold control → case → 官方 grader，取消传播、错误隔离并保持固定分母；CLI 提供 run --resume、batch --resume 和离线 summarize。Docker 默认以非本地浅克隆只保留原 base commit，移除未来对象和 remote；restore_patch 通过 stdin 恢复，模型网络仍关闭。执行终态、判分状态和解决比例独立存储；已评分的失败题不会因 batch resume 自动重跑。
 
