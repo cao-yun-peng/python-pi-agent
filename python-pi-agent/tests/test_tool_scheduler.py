@@ -435,7 +435,7 @@ class ToolSchedulerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fatal_worker_failure_keeps_lease_priority_over_other_failures(self):
         # Exercise scheduler boundary directly: ordinary tool exceptions are
-        # deliberately converted by Agent._run_tool before reaching it.
+        # deliberately converted by ToolCallExecutor._run_tool before reaching it.
         ready = asyncio.Event()
         entered = []
         failure = LeaseLostError("injected")

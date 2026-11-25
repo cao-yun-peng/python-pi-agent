@@ -64,5 +64,3 @@ class _AgentWiring:
     dispatch_gate: Callable[[], None] | None = None
     external_settlement: bool = False
     execution_depth: int = 0
-
-

@@ -2,7 +2,7 @@
 
 子 Agent 是父循环中的一次 Tool 调用。它有新的模型上下文和 Session 身份，但工具权限、深度、请求上限和存活时间受父调用约束。父模型最终只看到一条委派结果，而不是子模型的整个思考和工具轨迹。
 
-本章依次阅读 `application/subagents.py` 的 SubagentTool → RestrictedSubagentFactory → Gate intersection，再沿现有 `AgentRuntime.open_session → AgentSession._run_once → Agent._run_tool` 追踪子运行。正式实现没有第二套模型/工具循环。
+本章依次阅读 `application/subagents.py` 的 SubagentTool → RestrictedSubagentFactory → Gate intersection，再沿现有 `AgentRuntime.open_session → AgentSession._run_once → Agent._execute_tool_calls → ToolCallExecutor._run_tool`（执行器位于 `runtime/tool_execution.py`） 追踪子运行。正式实现没有第二套模型/工具循环。
 
 ## 1 先运行成功和取消路径
 

@@ -1,6 +1,11 @@
 # Knowledge Map
 
-循环协作边界：理论为共享契约与实现分离；实现位于 `runtime/loop_contracts.py`；证据为 `test_architecture`、`test_session_control` 与 `test_distributed_runtime`。结合控制面教程，掌握标准是能沿 steering 和 resume 说明值的来源、消费者及回调所有者，而不把这些类型当作公开扩展 API。
+## 循环与工具执行边界
+
+| 理论 | 正式实现 | 测试 | 教程与掌握标准 |
+| --- | --- | --- | --- |
+| 共享协作契约与循环实现分离 | `runtime/loop_contracts.py` | `test_architecture`、`test_session_control`、`test_distributed_runtime` | 控制面教程；能沿 steering/resume 说明值的来源与回调所有者，区分包内协作与公开端口 |
+| 单次工具执行与历史提交分离 | `runtime/tool_execution.py`、`runtime/loop.py`、既有 scheduler | `test_tool_runtime`、`test_tool_definition_snapshots`、`test_tool_scheduler`；含跨 run 身份隔离 | 第 3、34、55 章，示例 03、58；能解释构造时快照、审批隔离、取消、unknown、有序提交及为何执行器不持有 writer |
 
 ## SWE-bench 操作与费用证据
 

@@ -2,7 +2,7 @@
 
 工具调度发生在 assistant 的完整 tool_calls 已提交之后、下一轮模型请求之前。连续只读调用可以重叠等待 I/O，但写入前后的读取必须保持因果，工具结果还必须逐条进入原有持久提交链。
 
-本章先阅读 `runtime/loop.py::_execute_tool_calls/_prepare_tool_call`，再阅读 `runtime/tool_scheduler.py`，最后沿 `_commit_tool_result` 到 `execution_writer.py::commit` 追踪一条结果。教学示例只组装正式包，没有另一套调度实现。
+本章先阅读 `runtime/loop.py::_execute_tool_calls` 和 `runtime/tool_execution.py::ToolCallExecutor.prepare/execute`，再阅读 `runtime/tool_scheduler.py`，最后沿循环的 `_commit_tool_result` 到 `execution_writer.py::commit` 追踪一条结果。执行器不持有 writer，run/turn 身份与 ExecutionScope 显式传入，默认串行模式仍逐调用准备、执行和提交。教学示例只组装正式包，没有另一套调度实现。
 
 ## 1 先运行串行基线
 
@@ -47,7 +47,7 @@ finish read-after=new
 
 只并发可信声明为 none/read 的连续工具。write、external 和未知声明保守独占；本阶段不做路径锁。不能把最后一个 read A 移到 write A 前面，否则它得到旧值。
 
-一次只读波次用 TaskGroup 管理所有子任务，用 Semaphore 限制同时执行的 `_run_tool + transform`。同一个 Tool 实例及 Hook 实例可被多个调用共享，实现必须可重入。超时仍从实际 Tool 执行开始，不含等待许可；Hook 超时另行控制。
+一次只读波次用 TaskGroup 管理所有子任务，用 Semaphore 限制同时执行的 `ToolCallExecutor.execute`（`_run_tool + transform`）。同一个 Tool 实例及 Hook 实例可被多个调用共享，实现必须可重入。超时仍从实际 Tool 执行开始，不含等待许可；Hook 超时另行控制。
 
 父协程按声明顺序等待 task 并调用原 committer。A 已就绪即可提交，不必等后面的 B；B 提前完成则在内存等待 A。整波全部提交成功才进入后续屏障。Semaphore 不限制等待输出的总内存，大批次仍有与调用数成正比的开销。
 

@@ -3,32 +3,29 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import time
-from collections import Counter
 from copy import deepcopy
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from collections.abc import AsyncIterator, Sequence
+from functools import partial
+from dataclasses import asdict
 from uuid import uuid4
 
 from .components import AgentComponents
 from .loop_contracts import _AgentWiring, _LoopResume, _ModelTurn, _SteeringInstruction
 from .middleware import _MiddlewareChain
 from .invocation import ExecutionScope
+from .tool_execution import ToolCallExecutor
 from .tool_scheduler import (
-    PreparedToolCall, RejectedToolCall, ToolEntry, execute_ordered_waves,
+    RejectedToolCall, execute_ordered_waves,
 )
 from ..domain import (
     AgentResult,
-    ApprovalDecision,
     ContextPlan,
     DurableEventIdentity,
     EventChannel,
     EventKind,
     EventProvenance,
     Finish,
-    JSONObject,
-    JSONValue,
     Message,
     ModelStreamEvent,
     NextTurnContext,
@@ -39,23 +36,15 @@ from ..domain import (
     ThinkingDelta,
     TokenUsage,
     ToolCall,
-    ToolDefinition,
-    ToolExecutionContext,
     ToolOutput,
-    ToolResultContext,
 )
 from ..errors import (
     AgentError,
     AgentLoopLimitError,
     ContextPreparationError,
     InternalError,
-    LeaseLostError,
     ModelProtocolError,
     ProviderError,
-    SandboxError,
-    SandboxTimeoutError,
-    ToolExecutionDeniedError,
-    ToolValidationError,
 )
 from ..observability.events import (
     EventSinkFailure,
@@ -65,9 +54,6 @@ from ..observability.events import (
 from ..ports import (
     EventSink,
     NextTurnHook,
-    Tool,
-    ToolInvocationScope,
-    InvocationBindableTool,
 )
 from ..observability._session_events import (
     _duration_ms,
@@ -75,27 +61,6 @@ from ..observability._session_events import (
     _run_error_fields,
     _turn_id,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class _BoundTool:
-    """An Agent-owned contract delegating to the original live implementation."""
-
-    definition: ToolDefinition
-    implementation: Tool
-
-    def bind_invocation(self, scope: ToolInvocationScope) -> Tool:
-        if not isinstance(self.implementation, InvocationBindableTool):
-            return self
-        bound = self.implementation.bind_invocation(scope)
-        if bound.definition != self.definition:
-            raise InternalError("invocation binding cannot change the tool contract")
-        return _BoundTool(self.definition, bound)
-
-    async def execute(
-        self, arguments: JSONObject, context: ToolExecutionContext,
-    ) -> ToolOutput:
-        return await self.implementation.execute(arguments, context)
 
 
 class Agent:
@@ -119,24 +84,24 @@ class Agent:
             )
 
         self._components = components
-        tool_entries = tuple(
-            _BoundTool(deepcopy(tool.definition), tool) for tool in self._components.tools
-        )
-        counts = Counter(tool.definition.name for tool in tool_entries)
-        duplicates = sorted(name for name, count in counts.items() if count > 1)
-        if duplicates:
-            raise ValueError("duplicate tool names: " + ", ".join(duplicates))
-        self._tools = {tool.definition.name: tool for tool in tool_entries}
-        self._tool_definitions = tuple(tool.definition for tool in tool_entries)
         self._event_sink = ensure_isolated_event_sink(event_sink)
         self._middleware = _MiddlewareChain(components.middleware, self._event_sink)
+        self._tool_executor = ToolCallExecutor(
+            components.tools,
+            schema_validator=components.schema_validator,
+            approval_policy=components.approval_policy,
+            execution_gate=components.execution_gate,
+            middleware=self._middleware,
+            event_sink=self._event_sink,
+            session_id=session_id,
+        )
         self._wiring = _AgentWiring()
         self._next_turn_hook = self._components.next_turn_hook
         self._session_id = session_id
         self._active_run_id: str | None = None
         self._active_turn_id: str | None = None
         self._messages = list(initial_messages)
-        initial_prompt = self._components.resolve_system_prompt(self._tool_definitions)
+        initial_prompt = self._components.resolve_system_prompt(self._tool_executor.definitions)
         if not self._messages and initial_prompt is not None:
             self._messages.append(Message(role="system", content=initial_prompt))
         self._run_lock = asyncio.Lock()
@@ -524,7 +489,7 @@ class Agent:
     ) -> AsyncIterator[ModelStreamEvent]:
         try:
             async for event in self._components.provider.stream(
-                messages, self._tool_definitions, context=context
+                messages, self._tool_executor.definitions, context=context
             ):
                 yield event
         except AgentError:
@@ -629,25 +594,34 @@ class Agent:
         *,
         request_number: int,
     ) -> None:
+        identity = SessionEventContext(
+            run_id=self._active_run_id, turn_id=self._active_turn_id,
+        )
+        scope = ExecutionScope(
+            self._wiring.execution_depth, self._event_sink,
+            self._ensure_tool_dispatch_active,
+        )
+        prepare = partial(self._tool_executor.prepare, identity=identity, scope=scope)
+        execute = partial(self._tool_executor.execute, scope=scope)
         if self._components.max_concurrent_tool_calls == 1:
             # Preserve validation/approval/execution/commit interleaving exactly.
             for call_index, call in enumerate(calls, start=1):
-                entry = await self._prepare_tool_call(call, request_number, call_index)
+                entry = await prepare(call, request_number, call_index)
                 output = (
                     entry.output if isinstance(entry, RejectedToolCall)
-                    else await self._execute_prepared_tool(entry)
+                    else await execute(entry)
                 )
                 await self._commit_tool_result(call, output)
             return
 
         entries = []
         for call_index, call in enumerate(calls, start=1):
-            entries.append(await self._prepare_tool_call(call, request_number, call_index))
+            entries.append(await prepare(call, request_number, call_index))
             self._ensure_tool_dispatch_active()
         await execute_ordered_waves(
             entries,
             concurrency=self._components.max_concurrent_tool_calls,
-            execute=self._execute_prepared_tool,
+            execute=execute,
             commit=self._commit_tool_result,
             ensure_active=self._ensure_tool_dispatch_active,
         )
@@ -655,284 +629,6 @@ class Agent:
     def _ensure_tool_dispatch_active(self) -> None:
         if self._wiring.dispatch_gate is not None:
             self._wiring.dispatch_gate()
-
-    async def _prepare_tool_call(
-        self, call: ToolCall, request_number: int, call_index: int,
-    ) -> ToolEntry:
-        if self._wiring.dispatch_gate is not None:
-            self._wiring.dispatch_gate()
-        tool = self._tools.get(call.name)
-        if tool is None:
-            self._emit(
-                "tool_resolution_failed",
-                "capability",
-                tool_call_id=call.id,
-                tool_name=call.name,
-            )
-            return RejectedToolCall(
-                call,
-                ToolOutput(
-                    content=f'Tool "{call.name}" is not available.',
-                    is_error=True,
-                ),
-            )
-
-        try:
-            validate: Callable[[Mapping[str, JSONValue], JSONObject], object] = (
-                self._components.schema_validator.validate
-            )
-            validation_result = validate(
-                deepcopy(tool.definition.input_schema), deepcopy(call.arguments)
-            )
-            if validation_result is not None:
-                if inspect.iscoroutine(validation_result):
-                    validation_result.close()
-                raise TypeError("schema validator must return None synchronously")
-        except ToolValidationError as error:
-            self._emit(
-                "tool_validation_failed",
-                "capability",
-                tool_call_id=call.id,
-                tool_name=call.name,
-                violations=error.violations,
-            )
-            return RejectedToolCall(
-                call,
-                ToolOutput(
-                    content=f"Tool arguments are invalid: {error}",
-                    is_error=True,
-                ),
-            )
-        except AgentError:
-            raise
-        except Exception as error:
-            raise InternalError("tool schema validator failed") from error
-
-        context = _tool_execution_context(
-            call,
-            tool.definition,
-            request_number=request_number,
-            call_index=call_index,
-            session_id=self._session_id,
-            run_id=self._active_run_id,
-            turn_id=self._active_turn_id,
-        )
-        if tool.definition.requires_approval:
-            decision = await self._review_tool_call(context)
-            if not decision.approved:
-                return RejectedToolCall(
-                    call,
-                    ToolOutput(
-                        content="Tool call was denied by the approval policy.",
-                        is_error=True,
-                    ),
-                )
-            context = _tool_execution_context(
-                call,
-                tool.definition,
-                request_number=request_number,
-                call_index=call_index,
-                session_id=self._session_id,
-                approval=decision,
-                run_id=self._active_run_id,
-                turn_id=self._active_turn_id,
-            )
-
-        return PreparedToolCall(
-            call, tool, context, tool.definition.side_effects in ("none", "read"),
-        )
-
-    async def _execute_prepared_tool(self, entry: PreparedToolCall) -> ToolOutput:
-        execution = deepcopy(entry.context)
-        output, outcome = await self._run_tool(entry.tool, entry.context)
-        return await self._middleware.transform(
-            ToolResultContext(
-                execution, outcome, self._active_run_id, self._active_turn_id,
-            ),
-            output,
-        )
-
-    async def _review_tool_call(
-        self,
-        context: ToolExecutionContext,
-    ) -> ApprovalDecision:
-        call = context.call
-        definition = context.definition
-        self._emit(
-            "tool_approval_requested",
-            "capability",
-            tool_call_id=call.id,
-            tool_name=call.name,
-            side_effects=definition.side_effects,
-            request_number=context.request_number,
-            call_index=context.call_index,
-            session_id=context.session_id,
-        )
-        try:
-            decision = await self._components.approval_policy.review(context)
-            if not isinstance(decision, ApprovalDecision):
-                raise TypeError("approval policy did not return ApprovalDecision")
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            self._emit(
-                "tool_approval_decided",
-                "capability",
-                tool_call_id=call.id,
-                tool_name=call.name,
-                approved=False,
-                policy_error=type(error).__name__,
-                request_number=context.request_number,
-                call_index=context.call_index,
-                session_id=context.session_id,
-            )
-            return ApprovalDecision(
-                approved=False,
-                reason="Approval policy failed closed.",
-            )
-
-        self._emit(
-            "tool_approval_decided",
-            "capability",
-            tool_call_id=call.id,
-            tool_name=call.name,
-            approved=decision.approved,
-            reason=decision.reason,
-            request_number=context.request_number,
-            call_index=context.call_index,
-            session_id=context.session_id,
-        )
-        return decision
-
-    async def _run_tool(
-        self,
-        tool: Tool,
-        context: ToolExecutionContext,
-    ) -> tuple[ToolOutput, str]:
-        if self._wiring.dispatch_gate is not None:
-            self._wiring.dispatch_gate()
-        call = context.call
-        span_id = uuid4().hex
-        context = replace(context, span_id=span_id)
-        started_at = time.perf_counter()
-        self._emit(
-            "tool_execution_started",
-            "capability",
-            span_id=span_id,
-            tool_call_id=call.id,
-            tool_name=call.name,
-            request_number=context.request_number,
-            call_index=context.call_index,
-            session_id=context.session_id,
-        )
-        outcome = "success"
-        try:
-            if isinstance(tool, _BoundTool):
-                tool = tool.bind_invocation(ExecutionScope(
-                    self._wiring.execution_depth, self._event_sink,
-                    self._ensure_tool_dispatch_active,
-                ))
-            timeout = context.definition.timeout_seconds
-            if timeout is None:
-                output = await self._components.execution_gate.execute(
-                    tool,
-                    call.arguments,
-                    context,
-                )
-            else:
-                async with asyncio.timeout(timeout):
-                    output = await self._components.execution_gate.execute(
-                        tool,
-                        call.arguments,
-                        context,
-                    )
-            if not isinstance(output, ToolOutput):
-                raise TypeError("tool did not return ToolOutput")
-            if output.is_error:
-                outcome = "error"
-        except asyncio.CancelledError:
-            self._emit(
-                "tool_execution_finished",
-                "capability",
-                span_id=span_id,
-                duration_ms=_duration_ms(started_at),
-                tool_call_id=call.id,
-                tool_name=call.name,
-                outcome="cancelled",
-                request_number=context.request_number,
-                call_index=context.call_index,
-                session_id=context.session_id,
-            )
-            raise
-        except LeaseLostError:
-            self._emit(
-                "tool_execution_finished", "capability", span_id=span_id,
-                tool_call_id=call.id, tool_name=call.name, outcome="cancelled",
-                duration_ms=_duration_ms(started_at),
-                request_number=context.request_number, call_index=context.call_index,
-                session_id=context.session_id,
-            )
-            raise
-        except TimeoutError:
-            outcome = "timeout"
-            output = ToolOutput(
-                content=(
-                    "Tool execution exceeded its timeout. "
-                    "The outcome may be unknown; do not retry automatically."
-                ),
-                is_error=True,
-            )
-        except ToolExecutionDeniedError as error:
-            outcome = "execution_denied"
-            self._emit(
-                "tool_execution_denied",
-                "capability",
-                parent_span_id=span_id,
-                tool_call_id=call.id,
-                tool_name=call.name,
-                side_effects=context.definition.side_effects,
-                gate=type(self._components.execution_gate).__name__,
-                error=type(error).__name__,
-                request_number=context.request_number,
-                call_index=context.call_index,
-                session_id=context.session_id,
-            )
-            output = ToolOutput(
-                content="Tool execution was blocked by the execution policy.",
-                is_error=True,
-            )
-        except SandboxTimeoutError as error:
-            outcome = "sandbox_timeout"
-            output = ToolOutput(
-                content=f"Sandbox execution timed out ({type(error).__name__}).",
-                is_error=True,
-            )
-        except SandboxError as error:
-            outcome = "sandbox_error"
-            output = ToolOutput(
-                content=f"Sandbox execution failed ({type(error).__name__}).",
-                is_error=True,
-            )
-        except Exception as error:
-            outcome = "error"
-            output = ToolOutput(
-                content=f"Tool execution failed ({type(error).__name__}).",
-                is_error=True,
-            )
-
-        self._emit(
-            "tool_execution_finished",
-            "capability",
-            span_id=span_id,
-            duration_ms=_duration_ms(started_at),
-            tool_call_id=call.id,
-            tool_name=call.name,
-            outcome=outcome,
-            request_number=context.request_number,
-            call_index=context.call_index,
-            session_id=context.session_id,
-        )
-        return output, outcome
 
     async def _fail_truncated_tool_calls(
         self,
@@ -1043,30 +739,6 @@ class Agent:
 def _require_unfinished(finish: Finish | None, event_name: str) -> None:
     if finish is not None:
         raise ModelProtocolError(f"{event_name} arrived after finish")
-
-
-def _tool_execution_context(
-    call: ToolCall,
-    definition: ToolDefinition,
-    *,
-    request_number: int,
-    call_index: int,
-    session_id: str | None,
-    approval: ApprovalDecision | None = None,
-    run_id: str | None = None,
-    turn_id: str | None = None,
-) -> ToolExecutionContext:
-    """Snapshot mutable JSON so policy and tool code cannot alter the transcript."""
-    return ToolExecutionContext(
-        call=deepcopy(call),
-        definition=deepcopy(definition),
-        request_number=request_number,
-        call_index=call_index,
-        session_id=session_id,
-        approval=approval,
-        run_id=run_id,
-        turn_id=turn_id,
-    )
 
 
 def _merge_usage(

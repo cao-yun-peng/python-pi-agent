@@ -1,6 +1,6 @@
 # Architecture
 
-循环共享的包内协作类型集中在 `runtime/loop_contracts.py`，由 loop、control、Session 与分布式恢复编排共同消费。控制器不再为 steering 类型导入循环实现；该模块不执行 I/O，也不属于稳定 API。
+循环共享的包内协作类型集中在 `runtime/loop_contracts.py`，由 loop、control、Session 与分布式恢复编排共同消费。控制器不再为 steering 类型导入循环实现；该模块不执行 I/O，也不属于稳定 API。单次工具调用的策略与执行集中在 `runtime/tool_execution.py`，循环保留批次调度和唯一的历史提交入口。详见[小规模重构方案](design/agent-core-small-refactor.md)。
 
 本文描述**当前**结构：分层、一次 run 的路径、模块职责与关键不变量。每项设计的取舍、备选方案与验证方式见 [docs/adr/](adr/)；历次变更见 [CHANGELOG](../CHANGELOG.md)。文末「决策摘要」按主题记录历史决策，不属于当前架构说明。
 
@@ -39,8 +39,8 @@ domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.p
 | 3 | 发起模型请求 | `providers/runtime.py` | `model_request_started`、request/attempt |
 | 4 | 消费流式事件 | `runtime/loop.py` | `text_delta`、`thinking_delta` |
 | 5 | 完成并提交 assistant | `runtime/loop.py` | durable `message_committed` |
-| 6 | 校验与调度工具 | `tools/validation.py`、`tools/approval.py`、`tools/gates.py`、`runtime/tool_scheduler.py` | `tool_execution_*` |
-| 7 | 执行工具并回填结果 | `runtime/loop.py` | durable tool message |
+| 6 | 校验与调度工具 | `runtime/tool_execution.py` 消费校验、审批与 Gate；`runtime/tool_scheduler.py` 调度波次 | `tool_execution_*` |
+| 7 | 执行工具并回填结果 | `runtime/tool_execution.py` 执行并变换结果；`runtime/loop.py` 提交 | durable tool message |
 | 8 | 判断继续、重试或压缩 | `runtime/compaction_orchestration.py`、`NextTurnHook` | `compaction_evaluated`、`context_compacted` |
 | 9 | 进入 settled | `runtime/session.py`、`observability/_session_events.py` | `run_completed` / `run_failed` / `run_cancelled`，随后 `run_settled` |
 
@@ -61,6 +61,8 @@ domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.p
 - `api.py` 是下游应用和扩展的稳定导入入口。`__all__` 显式声明组装入口、能力端口、领域类型、事件与错误。它直接导出定义模块中的对象，根包为已有调用提供兼容导入。
 - `runtime/middleware.py` 定义 Middleware 和两阶段顺序链：ContextStrategy → provider_request → Session 插件；执行工具 → tool_result → durable 提交。请求失败抛 MiddlewareError，结果处理失败提交固定 unknown 错误，取消继续传播；压缩摘要不经过请求链。
 - `runtime/loop.py` 执行单次 Agent run，消费模型流、提交消息，通过 tool_scheduler 执行可选并发波次并发布 run 事件；默认逐调用串行。
+- `runtime/tool_execution.py` 的包内 ToolCallExecutor 在 Agent 构造时捕获工具契约，消费 SchemaValidator、ApprovalPolicy、ToolExecutionGate 和既有 Middleware 链。它不持有 Agent、Session 或 writer；run/turn 身份和 ExecutionScope 每批显式传入。执行器只返回结果，循环决定提交时机；不新增任务或资源关闭所有者。
+- 架构护栏禁止 loop_contracts 反向依赖运行实现，禁止 tool_execution 依赖 loop、Session、分布式编排或存储；沿用已有跨层允许项，不增加默认实现例外。
 - `runtime/session.py` 管理单个 Session 的组件、插件 lease、历史恢复与 run 装配。它通过 `storage/_writer.py` 逐消息写入 `SessionStore`。
 - `runtime/control.py` 独占 FIFO 队列、活跃任务和 idle 状态，负责 steer、follow-up、取消、durable claim 和恢复。Session 向它提供 run 执行与插件终态回调。
 - `runtime/run_handle.py` 提供单个排队 run 的身份、事件流、结果等待和定向取消。结果等待者取消或关闭事件流不会自动取消 run。

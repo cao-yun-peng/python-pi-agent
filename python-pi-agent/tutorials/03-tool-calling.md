@@ -21,6 +21,8 @@ ModelProvider
   -> 最终 assistant message
 ```
 
+阅读实现时先看 `runtime/loop.py::_execute_tool_calls`，再看 `runtime/tool_execution.py::ToolCallExecutor.prepare/execute`，最后回到 `_commit_tool_result`。执行器隐藏单次调用的策略细节，循环保留调度与历史写入；它们共享正式实现，不增加教学专用循环。
+
 运行离线示例：
 
 ```powershell
@@ -32,7 +34,7 @@ $env:PYTHONPATH = (Resolve-Path .\python-pi-agent\src).Path
 
 1. **Definition**：`ToolDefinition` 声明名称、描述、输入 schema、副作用、审批、重试、回放和超时语义。
 2. **Provider**：`FunctionTool` 把 async Python 函数适配成工具。
-3. **Consumer**：`Agent` 校验、建立 context、审批、经 ToolExecutionGate 调度并提交结果。
+3. **Consumer**：`Agent` 编排批次；包内 `runtime/tool_execution.py::ToolCallExecutor` 校验、建立 context、审批并经 ToolExecutionGate 执行；结果返回 `Agent` 提交。
 4. **Lifecycle**：工具在 Agent 构造时显式注入，执行任务跟随 run 的取消和超时作用域。
 5. **Evidence**：`tests/test_tool_runtime.py` 覆盖成功、拒绝、无效参数、超时、取消与未知工具。
 

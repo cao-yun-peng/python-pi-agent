@@ -85,6 +85,13 @@ def _violations(source: str, module: str, *, package: bool = False) -> list[str]
             allowed = any(_within(target, name) for name in (
                 "pi_agent_py.domain", "pi_agent_py.ports",
             ))
+        elif module == "pi_agent_py.runtime.tool_execution":
+            allowed = any(_within(target, name) for name in (
+                "pi_agent_py.domain", "pi_agent_py.ports", "pi_agent_py.errors",
+                "pi_agent_py.runtime.invocation", "pi_agent_py.runtime.middleware",
+                "pi_agent_py.runtime.tool_scheduler", "pi_agent_py.observability.events",
+                "pi_agent_py.observability._session_events",
+            ))
         elif _within(module, "pi_agent_py.runtime"):
             if module == "pi_agent_py.runtime.control" and _within(target, "pi_agent_py.runtime.loop"):
                 allowed = False
@@ -111,6 +118,19 @@ def _violations(source: str, module: str, *, package: bool = False) -> list[str]
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_tool_executor_cannot_own_loop_session_or_storage(self) -> None:
+        module = 'pi_agent_py.runtime.tool_execution'
+        for source in (
+            'from .loop import Agent',
+            'from . import session',
+            'from .distributed_execution import _Outcome',
+            'from ..storage._writer import _SessionWriter',
+            'from .components import AgentComponents',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(_violations(source, module))
+        self.assertEqual(_violations('from .invocation import ExecutionScope', module), [])
+
     def test_loop_collaboration_contracts_do_not_depend_on_implementations(self) -> None:
         self.assertEqual(_violations(
             'from .loop_contracts import _SteeringInstruction', 'pi_agent_py.runtime.control',

@@ -32,7 +32,7 @@ Middleware 声明 provider_request、tool_result 中至少一个阶段。AgentCo
 
 结果链在工具执行之后运行，收到 ToolResultContext.execution、outcome、run/turn。它必须返回 ToolOutput，且保持 is_error。处理失败后不会回退原文，也不会自动重试工具；runtime 提交固定错误，明确“结果未知，副作用可能已发生”，模型仍能继续。structured_content 保存 middleware_failed、失败名称和原 tool_outcome。取消不生成 tool message；重开会话后由已有恢复逻辑补写中断结果。
 
-只有 _run_tool 返回的成功、工具错误、超时、Gate 拒绝和沙箱错误经过此链。未知工具、schema 错误、审批拒绝、length 未执行调用与恢复文本由 runtime 直接生成，不经过结果变换。中间件无法跳过审批或执行，因而使用顺序变换而不用 call_next 洋葱模型。
+只有 `runtime/tool_execution.py::ToolCallExecutor._run_tool` 返回的成功、工具错误、超时、Gate 拒绝和沙箱错误经过此链。执行器借用 Agent 创建的同一 Middleware 链，不另建请求链，也不负责提交或关闭。未知工具、schema 错误、审批拒绝、length 未执行调用与恢复文本由 runtime 直接生成，不经过结果变换。中间件无法跳过审批或执行，因而使用顺序变换而不用 call_next 洋葱模型。
 
 每次变换接收深拷贝，返回值也保存独立副本。timeout_seconds 使用 asyncio.timeout；测试用零超时和可取消的 Event 等待，无真实计时依赖。异常、超时、取消均有配对 capability span，payload 不含消息正文、参数或工具输出。安全日志仍应使用 RedactingEventSink。
 

@@ -43,6 +43,54 @@ class RecordingNextTurnHook:
 
 
 class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reused_agent_keeps_tool_events_and_results_in_each_run(self) -> None:
+        seen = []
+
+        async def execute(arguments, context):
+            seen.append((context.run_id, context.turn_id, context.call.id))
+            return ToolOutput(context.call.id)
+
+        provider = FakeProvider([
+            [ToolCall('first', 'echo', {}), ToolCall('missing-first', 'missing', {}), Finish('tool_calls')],
+            [TextDelta('first done'), Finish('stop')],
+            [ToolCall('second', 'echo', {}), ToolCall('missing-second', 'missing', {}), Finish('tool_calls')],
+            [TextDelta('second done'), Finish('stop')],
+        ])
+        sink = InMemoryEventSink()
+        agent = Agent(AgentComponents(
+            provider=provider,
+            tools=(FunctionTool(ToolDefinition(
+                'echo', 'echo', {'type': 'object'}, requires_approval=True,
+            ), execute),),
+            approval_policy=StaticApprovalPolicy(True),
+        ), session_id='reused', event_sink=sink)
+        for run_id, call_id in (('run-first', 'first'), ('run-second', 'second')):
+            start = len(sink.events)
+            result = await agent.run('go', run_id=run_id)
+            self.assertEqual(result.message.content, call_id + ' done')
+            events = sink.events[start:]
+            tools = [event for event in events if event.kind in {
+                'tool_approval_requested', 'tool_approval_decided',
+                'tool_execution_started', 'tool_execution_finished', 'tool_resolution_failed',
+            }]
+            self.assertEqual([event.kind for event in tools], [
+                'tool_approval_requested', 'tool_approval_decided',
+                'tool_execution_started', 'tool_execution_finished', 'tool_resolution_failed',
+            ])
+            for event in tools:
+                self.assertEqual(event.envelope.source, 'agent')
+                self.assertEqual(event.envelope.session_id, 'reused')
+                self.assertEqual(event.envelope.run_id, run_id)
+                self.assertEqual(event.envelope.turn_id, run_id + ':turn:1')
+            started, finished = tools[2:4]
+            self.assertEqual(started.envelope.span_id, finished.envelope.span_id)
+            results = provider.requests[-1][-2:]
+            self.assertEqual([message.tool_call_id for message in results], [call_id, 'missing-' + call_id])
+        self.assertEqual(seen, [
+            ('run-first', 'run-first:turn:1', 'first'),
+            ('run-second', 'run-second:turn:1', 'second'),
+        ])
+
     def test_schema_type_lists(self) -> None:
         from pi_agent_py.errors import ToolValidationError
         from pi_agent_py.tools.validation import validate_tool_arguments
