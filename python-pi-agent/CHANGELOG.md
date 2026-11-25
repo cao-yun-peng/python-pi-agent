@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 主循环与工具执行器共用包内 `_emit_agent_event`，集中组装 Agent envelope；新增工具执行器 fake gate/tool 直接测试，覆盖拒绝、零超时清理和失租传播，并验证共享事件关联字段。保持现有 Agent 构造与 wiring 接线方式。
+
 - 收缩 Agent 内部职责：共享循环协作类型移至 runtime/loop_contracts.py，单次工具快照、校验、审批、Gate、执行和结果变换移至 runtime/tool_execution.py。循环保留模型协议、批次调度与历史提交；公开 API、日志格式和调度语义不变。新增依赖护栏与跨 run 事件身份回归，更新对应阅读路径。
 
 - 新增千问平台 Chat Completions Provider 和默认 Catalog 注册；通过原有单一 YAML 入口选择平台托管模型，映射 enable_thinking、回传思考、读取流尾 usage/cache。补齐工具续写、错误/截断/超时/取消/关闭的离线测试、示例 60 和教程 57；不修改 Agent loop 或会话格式。

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from typing import TypedDict
 
 from ..domain import (
@@ -17,6 +18,32 @@ from ..domain import (
 from ..errors import AgentError, _error_category
 from .events import make_agent_event
 from ..ports import EventSink
+
+
+def _emit_agent_event(
+    event_sink: EventSink,
+    kind: EventKind,
+    channel: EventChannel,
+    *,
+    payload: Mapping[str, object],
+    session_id: str | None,
+    run_id: str | None,
+    turn_id: str | None,
+    request_id: str | None = None,
+    attempt_id: str | None = None,
+    span_id: str | None = None,
+    parent_span_id: str | None = None,
+    duration_ms: float | None = None,
+    durable_event_id: str | None = None,
+) -> None:
+    """Emit with the Agent source; callers supply identity and an isolated sink."""
+    event_sink.emit(make_agent_event(
+        kind, channel, source="agent", payload=payload,
+        session_id=session_id, run_id=run_id, turn_id=turn_id,
+        request_id=request_id, attempt_id=attempt_id,
+        span_id=span_id, parent_span_id=parent_span_id,
+        duration_ms=duration_ms, durable_event_id=durable_event_id,
+    ))
 
 
 class _SessionEvents:

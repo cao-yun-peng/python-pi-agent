@@ -199,6 +199,8 @@ runtime/
 
 ## 8 实施结果与验证记录
 
+以下为最初两步完成时的记录，后续收尾见第 9 节。
+
 步骤一提取共享协作类型，提交为 `20a7227`。步骤二提取工具执行器，保留 `_for_session`、现有 wiring 字段、调度器算法和历史提交所有权。新增生产模块仅为 `loop_contracts.py` 与 `tool_execution.py`，新增主要实现类仅为包内 ToolCallExecutor；`_BoundTool` 是迁移而非新增的适配类型。
 
 `loop.py` 从基线 1146 行降至 765 行，Agent 从 21 个直接方法降至 17 个。执行器 468 行，包括原有工具契约绑定、校验、审批、执行、结果变换和事件包装。行数只记录职责迁移，不作为质量结论；模型流校验、批次调度、steering、恢复入口与提交仍集中在原循环中。
@@ -216,3 +218,18 @@ runtime/
 | 正式示例 | 01、03、58 的串行/并发/取消、59 的成功/取消，共 7 种离线模式通过 |
 
 所有运行均离线，异步测试与示例遵循 Windows 沙箱约束。不以本轮验证替代全供应商集成、真实数据库、Docker 或付费评测。下一步是否收缩 wiring 仍需独立判断，本轮没有自动扩展该范围。
+
+
+## 9 事件组装与执行器测试收尾
+
+收尾范围仅含两项：在现有 `observability/_session_events.py` 增加包内 `_emit_agent_event`，供 Agent 和 ToolCallExecutor 的薄包装共用；新增 `tests/test_tool_execution.py` 直接测试执行器。Agent 构造、`_for_session` 与 `_AgentWiring` 接线保持原样，不新增生产模块、主要实现类、Protocol 或依赖。
+
+共享函数只集中 Agent source 与 envelope 组装。sink、session/run/turn 身份和 request/attempt/span/durable 关联字段显式传入；它不读取运行状态，也不新增观察隔离机制。`test_events` 的新增用例验证 payload 与全部关联字段保留，原有观察隔离测试继续覆盖调用方边界。
+
+直接测试借用空 Middleware 链和确定性 schema/审批实现，使用 fake gate/tool，不创建 Agent、模型或 SessionStore：
+
+- Gate 拒绝：返回 execution_denied 错误结果，工具未执行，拒绝事件关联 execution span。
+- 零超时：fake 工具在 Event 等待处取消，执行器返回前完成 finally 清理；结果明确 unknown 且不可自动重试，Gate 与工具均只调用一次。
+- 失租：fake Gate 抛出的同一 LeaseLostError 实例向上传播，不转换为 ToolOutput，不执行工具；终态事件为 cancelled。
+
+聚焦验证：134 个离线测试通过，覆盖直接执行器、事件、工具循环、并发、主循环、观察、Middleware、分布式恢复、公开 API、架构及 OTel；Ruff 与 strict mypy（87 个源文件）通过。超时由零时限与 Event 驱动，无真实等待或付费请求。正式示例 03 和示例 58 的并发取消模式通过，分别验证成功与取消轨迹。

@@ -49,13 +49,13 @@ from ..errors import (
 from ..observability.events import (
     EventSinkFailure,
     ensure_isolated_event_sink,
-    make_agent_event,
 )
 from ..ports import (
     EventSink,
     NextTurnHook,
 )
 from ..observability._session_events import (
+    _emit_agent_event,
     _duration_ms,
     _message_payload,
     _run_error_fields,
@@ -717,22 +717,13 @@ class Agent:
         durable_event_id: str | None = None,
         **payload: object,
     ) -> None:
-        self._event_sink.emit(
-            make_agent_event(
-                kind,
-                channel,
-                source="agent",
-                payload=payload,
-                session_id=session_id or self._session_id,
-                run_id=self._active_run_id,
-                turn_id=self._active_turn_id,
-                request_id=request_id,
-                attempt_id=attempt_id,
-                span_id=span_id,
-                parent_span_id=parent_span_id,
-                duration_ms=duration_ms,
-                durable_event_id=durable_event_id,
-            )
+        _emit_agent_event(
+            self._event_sink, kind, channel, payload=payload,
+            session_id=session_id or self._session_id,
+            run_id=self._active_run_id, turn_id=self._active_turn_id,
+            request_id=request_id, attempt_id=attempt_id,
+            span_id=span_id, parent_span_id=parent_span_id, duration_ms=duration_ms,
+            durable_event_id=durable_event_id,
         )
 
 

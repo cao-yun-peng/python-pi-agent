@@ -15,6 +15,7 @@ from pi_agent_py import (
     FakeProvider,
     Finish,
     InMemorySessionStore,
+    InMemoryEventSink,
     PluginHost,
     ProviderError,
     RedactingEventSink,
@@ -23,6 +24,28 @@ from pi_agent_py import (
     redact_event,
     serialize_agent_event,
 )
+from pi_agent_py.observability._session_events import _emit_agent_event
+
+
+class AgentEventEmissionTests(unittest.TestCase):
+    def test_shared_emitter_preserves_payload_and_all_correlation_fields(self) -> None:
+        sink = InMemoryEventSink()
+        metadata = dict(
+            session_id="session", run_id="run", turn_id="run:turn:1",
+            request_id="request", attempt_id="attempt", span_id="span",
+            parent_span_id="parent", duration_ms=12.0, durable_event_id="session:1",
+        )
+
+        _emit_agent_event(sink, "message_committed", "durable", payload={"role": "tool"}, **metadata)
+
+        event, = sink.events
+        self.assertEqual(event.kind, "message_committed")
+        self.assertEqual(event.channel, "durable")
+        self.assertEqual(event.payload, {"role": "tool"})
+        self.assertEqual(event.envelope.source, "agent")
+        for name, value in metadata.items():
+            with self.subTest(field=name):
+                self.assertEqual(getattr(event.envelope, name), value)
 
 
 class _ExplodingEventSink:

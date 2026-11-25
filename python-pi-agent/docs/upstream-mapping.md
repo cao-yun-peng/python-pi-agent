@@ -1,6 +1,6 @@
 # Upstream Mapping
 
-循环协作类型提取和工具管线提取属于 Python 包内组织调整，定义位于 `runtime/loop_contracts.py` 与 `runtime/tool_execution.py`。沿用本文既有 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 与 DeepSeek Harness 概念映射，不新增上游符号或 API 等价承诺。Definition=原 Tool/审批/Gate 契约，Provider=原工具与策略，Consumer=包内 ToolCallExecutor 和同一个 Agent loop，Lifecycle=Agent 构造时快照、每次调用借用 scope、原 TaskGroup 清理，Evidence=快照/调度/取消/恢复与跨 run 身份测试。省略通用执行框架、新插件端口和分布式迁包；工具结果仍经原 writer 提交。
+循环协作类型提取和工具管线提取属于 Python 包内组织调整，定义位于 `runtime/loop_contracts.py` 与 `runtime/tool_execution.py`。沿用本文既有 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 与 DeepSeek Harness 概念映射，不新增上游符号或 API 等价承诺。Definition=原 Tool/审批/Gate 契约，Provider=原工具与策略，Consumer=包内 ToolCallExecutor 和同一个 Agent loop，Lifecycle=Agent 构造时快照、每次调用借用 scope、原 TaskGroup 清理，Evidence=快照/调度/取消/恢复与跨 run 身份测试。省略通用执行框架、新插件端口和分布式迁包；工具结果仍经原 writer 提交。共享 `_emit_agent_event` 和 fake gate/tool 直接测试只消除 Python 内部重复并加强证据，不增加能力端口或改变上述上游映射。
 
 第 59 章的 SWE-bench 运维配方是本项目的实验 Consumer，复用既有小循环、ModelProvider、ShellExecutor、日志和官方 grader。Git 快照、金额估算、HTTP/OCI 下载与失败归因不新增 Pi/DeepSeek Harness 上游 API 等价承诺；固定上游版本及既有映射继续有效。配方不实现第二套 Agent loop、排行榜或通用任务恢复服务。
 

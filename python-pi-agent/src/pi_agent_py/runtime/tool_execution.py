@@ -41,8 +41,7 @@ from ..errors import (
     ToolExecutionDeniedError,
     ToolValidationError,
 )
-from ..observability.events import make_agent_event
-from ..observability._session_events import _duration_ms
+from ..observability._session_events import _duration_ms, _emit_agent_event
 from ..ports import (
     ApprovalPolicy,
     EventSink,
@@ -428,19 +427,11 @@ class ToolCallExecutor:
         duration_ms: float | None = None,
         **payload: object,
     ) -> None:
-        self._event_sink.emit(
-            make_agent_event(
-                kind,
-                channel,
-                source="agent",
-                payload=payload,
-                session_id=session_id or self._session_id,
-                run_id=identity.run_id,
-                turn_id=identity.turn_id,
-                span_id=span_id,
-                parent_span_id=parent_span_id,
-                duration_ms=duration_ms,
-            )
+        _emit_agent_event(
+            self._event_sink, kind, channel, payload=payload,
+            session_id=session_id or self._session_id,
+            run_id=identity.run_id, turn_id=identity.turn_id,
+            span_id=span_id, parent_span_id=parent_span_id, duration_ms=duration_ms,
         )
 
 

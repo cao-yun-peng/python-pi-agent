@@ -1,6 +1,6 @@
 # Architecture
 
-循环共享的包内协作类型集中在 `runtime/loop_contracts.py`，由 loop、control、Session 与分布式恢复编排共同消费。控制器不再为 steering 类型导入循环实现；该模块不执行 I/O，也不属于稳定 API。单次工具调用的策略与执行集中在 `runtime/tool_execution.py`，循环保留批次调度和唯一的历史提交入口。详见[小规模重构方案](design/agent-core-small-refactor.md)。
+循环共享的包内协作类型集中在 `runtime/loop_contracts.py`，由 loop、control、Session 与分布式恢复编排共同消费。控制器不再为 steering 类型导入循环实现；该模块不执行 I/O，也不属于稳定 API。单次工具调用的策略与执行集中在 `runtime/tool_execution.py`，循环保留批次调度和唯一的历史提交入口。两者的事件薄包装共用 `observability/_session_events.py::_emit_agent_event` 组装 Agent envelope，身份由各自调用方显式提供；观察隔离仍由已有 sink 边界负责。详见[小规模重构方案](design/agent-core-small-refactor.md)。
 
 本文描述**当前**结构：分层、一次 run 的路径、模块职责与关键不变量。每项设计的取舍、备选方案与验证方式见 [docs/adr/](adr/)；历次变更见 [CHANGELOG](../CHANGELOG.md)。文末「决策摘要」按主题记录历史决策，不属于当前架构说明。
 

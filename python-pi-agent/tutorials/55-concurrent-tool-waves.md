@@ -4,6 +4,8 @@
 
 本章先阅读 `runtime/loop.py::_execute_tool_calls` 和 `runtime/tool_execution.py::ToolCallExecutor.prepare/execute`，再阅读 `runtime/tool_scheduler.py`，最后沿循环的 `_commit_tool_result` 到 `execution_writer.py::commit` 追踪一条结果。执行器不持有 writer，run/turn 身份与 ExecutionScope 显式传入，默认串行模式仍逐调用准备、执行和提交。教学示例只组装正式包，没有另一套调度实现。
 
+先看 `tests/test_tool_execution.py`：无需创建 Agent、Provider 或 Store 即可证明 Gate 拒绝时工具未执行、零超时会完成取消清理并返回 unknown、失租传播原异常；批次因果和提交顺序继续由 `test_tool_scheduler.py` 验证。循环与执行器共用 `_emit_agent_event`，事件身份仍由各自调用处提供。
+
 ## 1 先运行串行基线
 
 从仓库根目录执行，使用已安装本项目的虚拟环境：

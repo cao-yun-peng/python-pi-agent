@@ -1,6 +1,6 @@
 # Learning Path
 
-阅读控制面与恢复接线时，先看 `runtime/loop_contracts.py` 的共享值与回调语义，再看 `runtime/control.py`、`runtime/session.py` 和循环实现。工具路径按 `loop.py::_execute_tool_calls` → `tool_execution.py::ToolCallExecutor.prepare/execute` → `tool_scheduler.py` → `loop.py::_commit_tool_result` 阅读。结合第 3、34、55 章及示例 03、58，解释共享类型为何不依赖循环实现、执行器为何不能持有 writer，以及串行审批和并发预检为何保持不同顺序。
+阅读控制面与恢复接线时，先看 `runtime/loop_contracts.py` 的共享值与回调语义，再看 `runtime/control.py`、`runtime/session.py` 和循环实现。先用 `tests/test_tool_execution.py` 的 fake gate/tool 独立观察拒绝、零超时清理与失租传播，再对照 `tests/test_events.py` 检查共享事件字段；这两类直接用例不需要模型或会话存储。工具路径按 `loop.py::_execute_tool_calls` → `tool_execution.py::ToolCallExecutor.prepare/execute` → `tool_scheduler.py` → `loop.py::_commit_tool_result` 阅读。结合第 3、34、55 章及示例 03、58，解释共享类型为何不依赖循环实现、执行器为何不能持有 writer，以及串行审批和并发预检为何保持不同顺序。
 
 完整测评操作先读[第 59 章](../tutorials/59-swebench-operations.md)：离线 FakeProvider → 固定题库和源码 → 镜像 → gold 预检 → 真实 Runtime → 红绿验证 → 官方判分 → 费用与失败归因。运行 evaluation/recipes/qianwen-swebench 的 freeze 和零费用自检后再显式开始真实模型；练习区分 HTTP 分块完整、镜像 hash、断言通过与官方 resolved 四种证据。
 
