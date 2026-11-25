@@ -195,7 +195,16 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "prompt_spec": (profile.prompt_spec, None),
             "max_model_requests": (len(provider.requests), 5),
         }
-        self.assertEqual(set(observations), {field.name for field in fields(AgentComponents)})
+        # Every field must be observed through the Builder above, except concurrency,
+        # whose consumption is proven behaviorally in
+        # test_tool_scheduler.test_builder_profile_and_explicit_override_reach_scheduler.
+        # Keep the difference exact so a new AgentComponents field has to decide where
+        # it is covered instead of passing silently (ADR 0058).
+        unobserved = {"max_concurrent_tool_calls"}
+        self.assertEqual(
+            set(observations),
+            {field.name for field in fields(AgentComponents)} - unobserved,
+        )
         for component, (actual, expected) in observations.items():
             with self.subTest(component=component):
                 self.assertEqual(actual, expected)
