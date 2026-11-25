@@ -46,7 +46,8 @@ from .compaction_orchestration import _SessionCompactor
 from .execution_config import DistributedExecution
 from .execution_writer import _ExecutionSessionWriter
 from .lease_heartbeat import LeaseHeartbeat
-from .loop import Agent, _AgentWiring, _LoopResume, _ModelTurn, _BoundaryDecision
+from .loop import Agent
+from .loop_contracts import _AgentWiring, _LoopResume, _ModelTurn, _BoundaryDecision
 from .tool_recovery import interrupted_tool_result, validate_checkpoint_history
 
 if TYPE_CHECKING:

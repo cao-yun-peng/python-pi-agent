@@ -11,7 +11,7 @@ from pi_agent_py.api import (
     TokenUsage, ToolCall, ToolDefinition, ToolOutput,
 )
 from pi_agent_py.errors import LeaseLostError
-from pi_agent_py.runtime.loop import _AgentWiring
+from pi_agent_py.runtime.loop_contracts import _AgentWiring
 from pi_agent_py.testing import FakeProvider, WaitUntilCancelled
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
-from pi_agent_py.runtime.loop import _AgentWiring
+from pi_agent_py.runtime.loop_contracts import _AgentWiring
 
 from pi_agent_py import (
     AgentComponents,

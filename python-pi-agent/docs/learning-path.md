@@ -1,5 +1,7 @@
 # Learning Path
 
+阅读控制面与恢复接线时，先看 `runtime/loop_contracts.py` 的共享值与回调语义，再看 `runtime/control.py`、`runtime/session.py` 和循环实现。练习解释为什么共享类型不应依赖循环实现，以及包内协作接口与公开扩展端口的区别。
+
 完整测评操作先读[第 59 章](../tutorials/59-swebench-operations.md)：离线 FakeProvider → 固定题库和源码 → 镜像 → gold 预检 → 真实 Runtime → 红绿验证 → 官方判分 → 费用与失败归因。运行 evaluation/recipes/qianwen-swebench 的 freeze 和零费用自检后再显式开始真实模型；练习区分 HTTP 分块完整、镜像 hash、断言通过与官方 resolved 四种证据。
 
 第 41 章增加领域层与文件组织练习：比较 domain.Message 和 execution_domain.RunCheckpoint，解释为什么二者都是领域值，后者为何单向依赖前者。运行架构护栏正反例，说明时钟默认与派发辅助为何只允许精确消费者引用，以及为什么必须同时检查辅助模块自身的依赖。对应 ADR 0043 的护栏同步与 ADR 0049。

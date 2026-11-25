@@ -24,7 +24,7 @@ from ..errors import AgentError, InternalError, SessionControlError
 from ..ports import SessionStore
 from ..observability._session_events import _SessionEvents, _run_error_fields
 from ..storage._writer import _call_session_store
-from .loop import _SteeringInstruction
+from .loop_contracts import _SteeringInstruction
 
 
 @dataclass(slots=True)

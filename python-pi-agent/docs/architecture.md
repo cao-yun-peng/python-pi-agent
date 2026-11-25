@@ -1,5 +1,7 @@
 # Architecture
 
+循环共享的包内协作类型集中在 `runtime/loop_contracts.py`，由 loop、control、Session 与分布式恢复编排共同消费。控制器不再为 steering 类型导入循环实现；该模块不执行 I/O，也不属于稳定 API。
+
 本文描述**当前**结构：分层、一次 run 的路径、模块职责与关键不变量。每项设计的取舍、备选方案与验证方式见 [docs/adr/](adr/)；历次变更见 [CHANGELOG](../CHANGELOG.md)。文末「决策摘要」按主题记录历史决策，不属于当前架构说明。
 
 ## 分层与依赖方向

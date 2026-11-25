@@ -7,11 +7,12 @@ import inspect
 import time
 from collections import Counter
 from copy import deepcopy
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from uuid import uuid4
 
 from .components import AgentComponents
+from .loop_contracts import _AgentWiring, _LoopResume, _ModelTurn, _SteeringInstruction
 from .middleware import _MiddlewareChain
 from .invocation import ExecutionScope
 from .tool_scheduler import (
@@ -64,7 +65,6 @@ from ..observability.events import (
 from ..ports import (
     EventSink,
     NextTurnHook,
-    ProviderRequestHook,
     Tool,
     ToolInvocationScope,
     InvocationBindableTool,
@@ -75,13 +75,6 @@ from ..observability._session_events import (
     _run_error_fields,
     _turn_id,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class _ModelTurn:
-    message: Message
-    finish: Finish
-    usage: TokenUsage | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,52 +96,6 @@ class _BoundTool:
         self, arguments: JSONObject, context: ToolExecutionContext,
     ) -> ToolOutput:
         return await self.implementation.execute(arguments, context)
-
-
-@dataclass(frozen=True, slots=True)
-class _SteeringInstruction:
-    prompt: str
-    control_id: str
-    claim_id: str
-
-
-_MessageCommitter = Callable[[Message, SessionEventContext], Awaitable[DurableEventIdentity]]
-_SteeringCommitter = Callable[
-    [Message, SessionEventContext, str, str], Awaitable[DurableEventIdentity]
-]
-_SteeringReceiver = Callable[[bool], Awaitable[tuple[_SteeringInstruction, ...]]]
-
-
-@dataclass(frozen=True, slots=True)
-class _BoundaryDecision:
-    continue_run: bool
-    messages: tuple[Message, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class _LoopResume:
-    request_number: int
-    boundary_turn: _ModelTurn | None = None
-    prepare_turn: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class _AgentWiring:
-    message_committer: _MessageCommitter | None = None
-    steering_committer: _SteeringCommitter | None = None
-    provider_request_hook: ProviderRequestHook | None = None
-    steering_receiver: _SteeringReceiver | None = None
-    dispatch_started: bool = False
-    assistant_committer: (
-        Callable[
-            [Message, SessionEventContext, Finish], Awaitable[DurableEventIdentity]
-        ]
-        | None
-    ) = None
-    boundary: Callable[[], Awaitable[_BoundaryDecision]] | None = None
-    dispatch_gate: Callable[[], None] | None = None
-    external_settlement: bool = False
-    execution_depth: int = 0
 
 
 class Agent:

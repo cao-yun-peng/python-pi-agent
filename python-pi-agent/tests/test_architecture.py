@@ -81,8 +81,14 @@ def _violations(source: str, module: str, *, package: bool = False) -> list[str]
             allowed = any(_within(target, name) for name in (
                 "pi_agent_py.domain", "pi_agent_py.ports", "pi_agent_py.errors",
             ))
+        elif module == "pi_agent_py.runtime.loop_contracts":
+            allowed = any(_within(target, name) for name in (
+                "pi_agent_py.domain", "pi_agent_py.ports",
+            ))
         elif _within(module, "pi_agent_py.runtime"):
-            if target == "pi_agent_py" or any(_within(target, name) for name in (
+            if module == "pi_agent_py.runtime.control" and _within(target, "pi_agent_py.runtime.loop"):
+                allowed = False
+            elif target == "pi_agent_py" or any(_within(target, name) for name in (
                 "pi_agent_py.api", "pi_agent_py.application", "pi_agent_py.testing",
             )):
                 allowed = False
@@ -105,6 +111,19 @@ def _violations(source: str, module: str, *, package: bool = False) -> list[str]
 
 
 class ArchitectureTests(unittest.TestCase):
+    def test_loop_collaboration_contracts_do_not_depend_on_implementations(self) -> None:
+        self.assertEqual(_violations(
+            'from .loop_contracts import _SteeringInstruction', 'pi_agent_py.runtime.control',
+        ), [])
+        for source, module in (
+            ('from .loop import _SteeringInstruction', 'pi_agent_py.runtime.control'),
+            ('from . import loop', 'pi_agent_py.runtime.control'),
+            ('from .loop import Agent', 'pi_agent_py.runtime.loop_contracts'),
+            ('from ..storage.memory import InMemorySessionStore', 'pi_agent_py.runtime.loop_contracts'),
+        ):
+            with self.subTest(source=source, module=module):
+                self.assertTrue(_violations(source, module))
+
     def test_execution_contracts_and_narrow_runtime_defaults_are_allowed(self) -> None:
         examples = (
             ('pi_agent_py.ports', 'from .execution_domain import ExecutionGrant'),

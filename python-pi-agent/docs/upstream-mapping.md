@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+循环协作类型提取属于 Python 包内组织调整，定义位于 `runtime/loop_contracts.py`，没有新增上游 API 等价承诺。沿用本文既有 Pi commit 与 DeepSeek Harness 概念映射；本次不改变循环、控制队列或恢复语义，也不增加插件端口。
+
 第 59 章的 SWE-bench 运维配方是本项目的实验 Consumer，复用既有小循环、ModelProvider、ShellExecutor、日志和官方 grader。Git 快照、金额估算、HTTP/OCI 下载与失败归因不新增 Pi/DeepSeek Harness 上游 API 等价承诺；固定上游版本及既有映射继续有效。配方不实现第二套 Agent loop、排行榜或通用任务恢复服务。
 
 2026-11-24 架构护栏同步只对齐本项目 ADR 0049/0053/0054，不改变上游映射或运行能力。沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的消息/Session/小核心概念与 DeepSeek Harness 的显式能力接缝；execution_domain 是本项目独立执行日志设计，不宣称 Pi 有同名模块。领域拆文件没有复制类型或新增生命周期，证据为架构正反例与原执行契约测试，见第 41 章和 ADR 0043 后续说明。

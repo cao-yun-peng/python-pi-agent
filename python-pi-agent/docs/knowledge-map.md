@@ -1,5 +1,7 @@
 # Knowledge Map
 
+循环协作边界：理论为共享契约与实现分离；实现位于 `runtime/loop_contracts.py`；证据为 `test_architecture`、`test_session_control` 与 `test_distributed_runtime`。结合控制面教程，掌握标准是能沿 steering 和 resume 说明值的来源、消费者及回调所有者，而不把这些类型当作公开扩展 API。
+
 ## SWE-bench 操作与费用证据
 
 | 理论 | 实现与证据 | 掌握标准 |

@@ -9,7 +9,7 @@ from pi_agent_py.api import (
     ToolCall, ToolDefinition, ToolOutput,
 )
 from pi_agent_py.errors import LeaseLostError, SessionStorageError
-from pi_agent_py.runtime.loop import _AgentWiring
+from pi_agent_py.runtime.loop_contracts import _AgentWiring
 from pi_agent_py.runtime.tool_scheduler import (
     PreparedToolCall, RejectedToolCall, execute_ordered_waves, ordered_waves,
 )

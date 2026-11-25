@@ -33,7 +33,8 @@ from ..observability._session_events import _SessionEvents, _message_payload, _t
 from ..storage._writer import _SessionWriter, _call_session_store
 from .compaction_orchestration import _SessionCompactor
 from .control import _QueuedSessionRun, _SessionControl
-from .loop import Agent, _AgentWiring
+from .loop import Agent
+from .loop_contracts import _AgentWiring
 from .execution_config import DistributedExecution
 from .distributed_control import _DistributedSessionControl
 from .distributed_execution import _DistributedSessionExecution, _Outcome
