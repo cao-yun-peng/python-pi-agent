@@ -1,6 +1,10 @@
 # Upstream Mapping
 
+CLI 恢复与审批补充（2026-11-26）：本项目在公开 Runtime/Session/EventHub 上协调已恢复 follow-up 与终端输入，不新增执行循环或 durable 审批状态；输入先后顺序属于 CLI Consumer，恢复事实仍来自原日志。与 Pi 的 Session 生命周期/终端 Consumer 概念对照时，应区分逐模型消息展示与整个 Run，并保留本项目对存储失败和无法完整审阅参数的显式处理。见 ADR 0061 与第 60 章。
+
 循环协作类型提取和工具管线提取属于 Python 包内组织调整，定义位于 `runtime/loop_contracts.py` 与 `runtime/tool_execution.py`。沿用本文既有 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 与 DeepSeek Harness 概念映射，不新增上游符号或 API 等价承诺。Definition=原 Tool/审批/Gate 契约，Provider=原工具与策略，Consumer=包内 ToolCallExecutor 和同一个 Agent loop，Lifecycle=Agent 构造时快照、每次调用借用 scope、原 TaskGroup 清理，Evidence=快照/调度/取消/恢复与跨 run 身份测试。省略通用执行框架、新插件端口和分布式迁包；工具结果仍经原 writer 提交。共享 `_emit_agent_event` 和 fake gate/tool 直接测试只消除 Python 内部重复并加强证据，不增加能力端口或改变上述上游映射。
+
+文本 CLI（ADR 0061）沿用固定 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 `packages/coding-agent/docs/cli.md`（Command Line 的交互/print 模式）、`docs/sdk.md`（`createAgentSession()` 的 Session 生命周期职责）与 `docs/usage.md`（交互式终端 transcript）作为概念对照，不复制其 TUI、`--mode json`/rpc、扩展目录发现或包分发。Definition=`pi_agent_py.api` 的 Builder/RuntimeSession/RunHandle/ApprovalPolicy；Provider=现有 Provider/Catalog/JSONL Store；Consumer=`pi_agent_py.cli`；Lifecycle=会话 sidecar 锁、Session lease、Runtime 与锁的固定关闭顺序；Evidence=test_cli/test_cli_console/test_cli_sessions、示例 62 与 wheel 安装检查。DeepSeek Harness 对照显式能力接缝、能力所有权与可重放日志；本轮只做普通文字 CLI，不做全屏 TUI/Web/分布式平台，也不提供 durable 跨进程审批。
 
 第 59 章的 SWE-bench 运维配方是本项目的实验 Consumer，复用既有小循环、ModelProvider、ShellExecutor、日志和官方 grader。Git 快照、金额估算、HTTP/OCI 下载与失败归因不新增 Pi/DeepSeek Harness 上游 API 等价承诺；固定上游版本及既有映射继续有效。配方不实现第二套 Agent loop、排行榜或通用任务恢复服务。
 
@@ -66,6 +70,7 @@ DeepSeek Harness Shell/沙箱概念对照 commit `f3803c96974ad4a94195fb97e5c637
 | `SessionSpecResolver` / `SessionOpenRequest` | `packages/coding-agent/src/core/sdk.ts::CreateAgentSessionOptions`、`createAgentSession()`，固定 commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` | 配置解析、能力选择与生命周期由显式接口衔接 | Python 每次打开先解析完整规格，池内 controller 固定能力实例和观察 metadata，应用提供授权规则与资源管理 |
 | `pi_agent_py.api` | `packages/coding-agent/src/index.ts` 的 SDK 导出入口 | 对外发布组装入口及能力契约 | Python 用显式 `__all__` 声明稳定导入面，导出对象与定义模块共享身份 |
 | `AgentRuntime` / `RuntimeSession` | `AgentSessionRuntime` 与应用侧 session 管理 | stable facade + resource ownership + session lease | 复用 AgentSession controller、惰性 TTL/LRU 驱逐、统一关闭 owned 资源；主动省略多租户 namespace 和 Web transport |
+| `pi_agent_py.cli` | `packages/coding-agent/docs/cli.md` 的命令行入口与交互模式；`docs/sdk.md::createAgentSession()` 的 Session 生命周期；`docs/usage.md` 的终端使用职责，固定 commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` | 显式应用接入、单一输入所有者、进程级占用保护与即时审批边界 | 只实现文本 check/chat/run；显式配置、会话 sidecar 锁、有界事件消费、可选 `[cli]` 终端依赖和进程内审批。无 TUI、JSON/RPC 模式、资源自动发现、扩展包分发或 durable 审批，也不复制 Pi 的包结构 |
 | `Message.thinking` / `Message.provider_state` | assistant `ThinkingContent` / `thinkingSignature` | model-visible provider continuity state | 可读 thinking 与 provider-owned item 分离持久化；TiMi `store:false` 原样回放 encrypted reasoning/output item，观察事件不暴露，尚无跨模型转换 |
 | `ToolDefinition` / `Tool` | `AgentTool`、参数 schema 与 execute context | Capability Definition / Provider / Consumer | 使用教学型 JSON Schema 子集；handler 接收隔离快照 context |
 | `ToolExecutionContext` | core toolCallId/params/signal + coding-agent `ExtensionToolContext` / `BeforeToolCallContext` | invocation-scoped capability context | 已含 call/definition、session、request/call index 与审批决定；待 signal API、cwd、identity、nested calls 和 progress |

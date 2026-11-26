@@ -1,6 +1,10 @@
 # Learning Path
 
+CLI 修复练习：完成第 60 章后，用已有 durable follow-up 重开会话，验证恢复期间只能读取审批输入，取消结束后才能读取新 prompt；分别在普通 append 与恢复 record_control 注入存储失败。再用带工具前说明的两轮模型输出验证最终答案仅显示一次，并比较短摘要与完整审批参数的授权意义。
+
 阅读控制面与恢复接线时，先看 `runtime/loop_contracts.py` 的共享值与回调语义，再看 `runtime/control.py`、`runtime/session.py` 和循环实现。先用 `tests/test_tool_execution.py` 的 fake gate/tool 独立观察拒绝、零超时清理与失租传播，再对照 `tests/test_events.py` 检查共享事件字段；这两类直接用例不需要模型或会话存储。工具路径按 `loop.py::_execute_tool_calls` → `tool_execution.py::ToolCallExecutor.prepare/execute` → `tool_scheduler.py` → `loop.py::_commit_tool_result` 阅读。结合第 3、34、55 章及示例 03、58，解释共享类型为何不依赖循环实现、执行器为何不能持有 writer，以及串行审批和并发预检为何保持不同顺序。
+
+应用接入练习：完成第 25 章和一次 run 观察后阅读[第 60 章](../tutorials/60-agent-cli.md)，运行[示例 62](../examples/62_agent_cli_offline.py)。沿 `cli/entrypoint.py` → `assembly.py` → `RuntimeSession.submit()` → `RunHandle` → `console.py` 追踪一条命令行输入如何变成会话事实；用 `ScriptedLineReader`、`FakeProvider`、`FakeTool` 验证两轮历史、审批拒绝、工具取消和事件丢失。解释为什么 CLI 不提交 durable 消息、为什么 sidecar 锁不等于 JSONL 多写者安全，以及为什么即时批准不能跨进程复用。
 
 完整测评操作先读[第 59 章](../tutorials/59-swebench-operations.md)：离线 FakeProvider → 固定题库和源码 → 镜像 → gold 预检 → 真实 Runtime → 红绿验证 → 官方判分 → 费用与失败归因。运行 evaluation/recipes/qianwen-swebench 的 freeze 和零费用自检后再显式开始真实模型；练习区分 HTTP 分块完整、镜像 hash、断言通过与官方 resolved 四种证据。
 
@@ -62,7 +66,7 @@ Runtime 恢复练习：阅读[第 52 章](../tutorials/52-distributed-runtime-re
 - 阶段 7 已完成显式 factory/API、Tool 与 NextTurnHook 注册、事务化发布、priority 顺序、逐 Hook 超时、失败关闭、幂等注销、SessionPluginFactory/Lease、请求投影 Hook、后台 settled observer 和逆序 cleanup。资源发现、durable control port 与安全热重载仍未开始。
 - 阶段 8 已完成两条安全执行纵向切片：第一条由 ToolExecutionContext、ApprovalPolicy 与 ToolExecutionGate 提供声明式默认拒绝；第二条已经演进为 `agent.yaml -> coding_profile -> BashTool -> SandboxedBashExecutor -> DockerProcessSandbox`，包含 workspace 相对工作目录、超时封顶、固定 Bash argv、每流有界输出尾部、网络副作用声明、fail-closed 和清理证据。兼容期 `SandboxedShellTool` 仍可用；文件 read/search/patch 的统一 workspace port、完整输出 spill、单次权限升级和身份化授权仍未开始。
 - 阶段 9 已完成 EventSink 隔离、脱敏和背压，统一了 envelope 和 span 耗时，并增加 Runtime 的订阅、低基数指标和用量账本。durable 审计仍是独立任务。
-- 阶段 10 已完成 Profile、显式 Catalog、事务化 Builder、owned/borrowed 生命周期、Runtime facade、Session lease 与惰性 TTL/LRU。正式 CLI、多租户 SessionRef 与 Web/SSE 尚未开始。
+- 阶段 10 已完成 Profile、显式 Catalog、事务化 Builder、owned/borrowed 生命周期、Runtime facade、Session lease 与惰性 TTL/LRU。正式文本 CLI 已完成，作为 `pi_agent_py.api` 的参考应用；C4 inspect 工具、Web/SSE 与多租户 SessionRef 仍未开始。CLI 的会话文件、取消、即时审批和安装验证见[第 60 章](../tutorials/60-agent-cli.md)与 [ADR 0061](adr/0061-cli-reference-application.md)。
 - Provider 调用已增加 request/attempt/purpose/session/run/turn 上下文；Chat Completions 三适配器复用内部 wire codec，Responses 仅复用 SSE framing，并通过 provider-owned state 完成无服务端存储的续轮。`ResilientModelRuntime` 已在 wire adapter 之上复用这些边界，不合并两套协议。
 
 - 基座路线图 A1/A2 已落地。用 [run 失败分类练习](../tutorials/13-safe-event-observation.md#8-run-失败分类) 跟踪 Store 失败从原生异常到调用方错误和 live 事件的过程，再观察 Session 如何继续处理后续 run。
@@ -174,7 +178,7 @@ runtime event
 
 ## 下一步
 
-应用层下一步用正式 CLI 验证配置覆盖、Profile 选择、信号取消、退出码和 Runtime 关闭契约，再让 Web/SSE 通过已有的 EventHub 与 RunHandle 消费事件。HTTP handler 不得直接持有 `AgentSession`，断线也不能隐式删除 durable session。
+应用层已完成文本 CLI 对配置覆盖、Profile 选择、信号取消、退出码和 Runtime 关闭契约的验证（[第 60 章](../tutorials/60-agent-cli.md)）。下一步让 Web/SSE 通过已有的 EventHub 与 RunHandle 消费事件；HTTP handler 不得直接持有 `AgentSession`，断线也不能隐式删除 durable session。
 
 Provider resilience 的下一步不是继续堆策略，而是先用现有 attempt trace 建立低基数成功率、错误率和延迟证据，再决定是否引入 circuit breaker、健康/成本加权及半开探测。Partial stream 仍然 fail closed；在定义客户端 reset 协议前不自动续跑。
 

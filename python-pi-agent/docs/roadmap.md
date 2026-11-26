@@ -68,7 +68,7 @@
 | D1 | P0 | 无 CI；`requires-python>=3.11` 未被验证 | 仓库无 CI 配置 | GitHub Actions：3.11/3.12/3.13 × Linux/Windows，离线测试 |
 | D2 | P1 | `pyproject.toml` 无 dev extras、无 ruff/mypy/pyright 配置；系统解释器下测试因未安装包全部 import 失败 | `pyproject.toml` | `[project.optional-dependencies] dev`；ruff + mypy strict（先对 `domain/ports`）；README 写明开发环境 |
 | D3 | P1 | 无 CHANGELOG 与 API 稳定性/版本策略 | — | 0.x 期间稳定 API 变更需 CHANGELOG 条目；1.0 起遵循 semver |
-| D4 | P1 | 无参考应用证明“基座可复用” | apps 层为空 | `apps/cli`（REPL + 审批交互）与 `apps/web`（FastAPI SSE，消费 C1） |
+| D4 | P1 | 无参考应用证明“基座可复用” | apps 层为空 | 文本 CLI 已完成（ADR 0061）；Web/SSE 参考应用后续 |
 
 ### E. 基座能力补全（P2，按通用价值排序）
 
@@ -116,8 +116,9 @@
 
 ### 阶段 4：参考应用与发布（D3、D4、C4）
 
+- D4 的文本 CLI 已完成（ADR 0061）：可安装 `pi-agent-py`，支持 check/chat/run、JSONL 会话重开、sidecar 占用锁、流式/工具状态、即时审批、取消与 EOF 清理；离线测试、示例 62、教程 60 和 wheel 安装检查已补齐。Web/SSE、C4 inspect 与分布式 CLI 仍未开始。
 - 交付：CLI 与 FastAPI SSE 参考应用；`inspect` 工具；CHANGELOG；`0.9.0`。
-- 验收：参考应用只 import `pi_agent_py.api`。
+- 验收：参考应用只 import `pi_agent_py.api`。CLI 已满足；Web 与 inspect 仍待后续。
 
 ### 阶段 5：能力补全（E）
 

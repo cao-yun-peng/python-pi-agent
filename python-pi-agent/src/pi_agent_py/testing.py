@@ -15,6 +15,8 @@ from .domain import (
     ModelStreamEvent,
     ProviderRequestContext,
     ToolDefinition,
+    ToolExecutionContext,
+    ToolOutput,
 )
 from .errors import CompactionError, ProviderError
 from .domain import WorkspaceReadLimits, WorkspaceReadRequest, WorkspaceReadResult
@@ -135,6 +137,50 @@ class FakeProvider:
             if isinstance(step, Exception):
                 raise step
             yield step
+
+
+class FakeTool:
+    """A deterministic Tool that records arguments and can block or fail.
+
+    ``block=True`` waits until the owning run is cancelled and records the
+    cleanup. Tests use the ``started``/``blocked`` events instead of sleeps.
+    """
+
+    def __init__(
+        self,
+        definition: ToolDefinition,
+        *,
+        output: ToolOutput | None = None,
+        block: bool = False,
+        error: Exception | None = None,
+    ) -> None:
+        self.definition = definition
+        self._output = output or ToolOutput(content="fake tool result")
+        self._block = block
+        self._error = error
+        self.calls: list[JSONObject] = []
+        self.started = asyncio.Event()
+        self.blocked = asyncio.Event()
+        self.cancelled = False
+
+    async def execute(
+        self,
+        arguments: JSONObject,
+        context: ToolExecutionContext,
+    ) -> ToolOutput:
+        del context
+        self.calls.append(deepcopy(arguments))
+        self.started.set()
+        if self._block:
+            self.blocked.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.cancelled = True
+            raise AssertionError("blocking fake tool must be cancelled")
+        if self._error is not None:
+            raise self._error
+        return self._output
 
 
 class FakeCompactionStrategy:

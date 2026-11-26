@@ -96,7 +96,7 @@ async with await runtime.open_session("demo") as session:
 
 ## 7. 当前主动省略
 
-本切片没有加入 EventHub、RunHandle、多租户 `SessionRef`、正式 CLI 或 Web。下一步先用正式 CLI 验证 facade；Web/SSE 必须在 session namespace、订阅背压和断线语义明确后接入，不能让 HTTP handler 直接持有 `AgentSession`。
+本切片没有加入 EventHub、RunHandle、多租户 `SessionRef`、Web 或 CLI 的终端适配。CLI 参考应用另见[第 60 章](60-agent-cli.md)；Web/SSE 必须在 session namespace、订阅背压和断线语义明确后接入，不能让 HTTP handler 直接持有 `AgentSession`。
 
 ## 8. 掌握标准
 

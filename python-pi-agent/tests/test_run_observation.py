@@ -23,6 +23,20 @@ from pi_agent_py.testing import FakeProvider, WaitUntilCancelled
 
 
 class EventHubTests(unittest.IsolatedAsyncioTestCase):
+    async def test_subscription_can_detach_and_drain_without_new_events(self) -> None:
+        hub = EventHub()
+        retained = hub.subscribe()
+        discarded = hub.subscribe()
+        event = AgentEvent("run_started", "live")
+        hub.emit(event)
+        await retained.aclose(discard_pending=False)
+        await discarded.aclose()
+        hub.emit(AgentEvent("run_settled", "live"))
+        self.assertEqual([item async for item in retained], [event])
+        self.assertEqual([item async for item in discarded], [])
+        await retained.aclose()
+        await hub.aclose()
+
     async def test_overflow_and_close(self) -> None:
         hub = EventHub()
         oldest = hub.subscribe(max_buffer=1, overflow="drop_oldest")

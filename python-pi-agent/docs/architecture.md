@@ -7,7 +7,7 @@
 ## 分层与依赖方向
 
 ```text
-domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.py
+domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.py <- cli/
                                       ^                        |
                                       |                        v
                     context/ storage/ observability/ tools/ providers/ plugins.py
@@ -28,6 +28,7 @@ domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.p
 | runtime | `runtime/` | Agent loop、Session、控制队列、压缩编排、工具调度、run 句柄 | 禁止依赖 application、具体 Provider 或具体 Store；包内协作和精确例外见上文 |
 | capabilities | `context/`、`storage/`、`observability/`、`tools/`、`providers/`、`plugins.py` | 上下文策略、存储、事件与遥测、工具与沙箱、Provider 适配、插件容器 | 按模块约束；`plugins.py` 使用 runtime 的 Middleware 契约，不能统一视为禁止依赖 runtime |
 | application | `application/` | YAML 解析、Provider/Capability Catalog、Profile、Builder、Runtime facade、资源所有权 | 禁止被 runtime 反向依赖，或把配置传进核心 |
+| cli | `cli/` | 文本命令、终端输入/输出、会话文件与 sidecar 锁、即时审批适配器 | 只依赖 `pi_agent_py.api` 与 CLI 子模块；核心不得反向依赖 CLI |
 | api | `api.py` | 稳定导出面，`__all__` 有契约测试 | 不导出内部接线或未定型的对象 |
 
 ## 一次 run 的九个阶段
@@ -100,6 +101,7 @@ domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.p
 - `tools/shell.py` 提供模型侧 `BashTool` Consumer 和 `SandboxedBashExecutor` Provider；前者只投影命名后的 `command/workdir/timeout_seconds`，后者把工作目录限制在 `/workspace`、施加超时上限，并以固定 `/bin/bash -lc` argv 消费 `ProcessSandbox`。直接消费 `ProcessSandbox` 的 `SandboxedShellTool` 也位于本模块。
 - `tools/sandbox.py` 提供真正的 `ProcessSandbox` Provider；首个实现通过 Docker 隔离 workspace Shell。
 - `plugins.py` 提供显式、事务化的 `PluginHost`，把 Tool、Hook 与 cleanup 组合成不可变能力快照。
+- `cli/` 是参考应用，不是核心层。`entrypoint.py` 解析命令与退出码，`assembly.py` 按“会话锁 → 配置/Profile → Store/Builder → Runtime → Session”显式接线，`console.py` 独占终端输入/输出与事件渲染，`approval.py` 只实现进程内 `ApprovalPolicy`，`sessions.py` 管理 CLI ID、文件路径和 sidecar 占用锁。CLI 不读取 Runtime 私有字段、不自行提交 durable 消息、不调度工具，也不操作 JSONL 内部结构。
 
 ## 目录约束
 
@@ -175,6 +177,16 @@ SessionSpec 的 metadata 保存为独立 JSON 快照，暴露在 RuntimeSession.
 
 `RuntimeSession.submit()` / `follow_up()` 在 FIFO 入队前用 run ID 绑定 `RunHandle` 订阅，分派开始时发出 `run_started`。`events()` 是有界单流；`result()` 独立等待；`abort()` 只取消目标。`UsageLedger` 从最终 `model_usage` 报告计算 Runtime 生命周期内的 Session 及近期 run 合计。durable log 仍是恢复事实来源；事件流与用量观察不在重启后复原。见 [ADR 0029](adr/0029-run-scoped-event-stream-and-telemetry-sink.md)。
 
+### CLI 参考应用
+
+`pi_agent_py.cli` 只通过 `pi_agent_py.api` 组装现有能力。`check` 只解析 YAML、Profile/capability 与凭据，不构建 Runtime、不启动 MCP/Docker、不调用模型；`run` 缓冲最终答案并只写 stdout，使用默认拒绝审批；`chat` 顺序接收输入并流式显示文本，工具状态、审批、会话信息和错误走 stderr。未知事件可忽略，渲染失败不得伪装成模型失败。
+
+每轮 Run 先 `RuntimeSession.submit()` 得到 `RunHandle`，同时消费有界事件流并等待 `handle.result()`；成功只由结果与异常判定，不以事件迭代结束代替。`dropped_count > 0` 时明确提示并展示 `AgentResult.message.content` 的权威最终答案。chat 运行期间不接收新的聊天消息，只接受取消或当前审批输入；关闭订阅、取消 Run、释放 Session 租约、关闭 Runtime、释放 CLI 锁的顺序固定。
+
+每个 CLI Session 使用独立 `<data-dir>/sessions/<id>.jsonl`，新建以排他方式创建、绝不复用或截断；显式 `--session` 必须已存在。CLI ID 模式是应用边界规则，不修改核心 Session ID 契约。整个 CLI 生命周期持有 `<id>.lock` sidecar 锁（`O_CREAT | O_EXCL`）；硬终止遗留的锁只提示人工确认后删除，不按 PID/时长自动清理。该协议只约束遵守它的 CLI，JSONL 仍不是通用多写者存储。
+
+`ConsoleApprovalPolicy` 借用同一 console 实现既有 `ApprovalPolicy`，只形成进程内即时决定；不写配置、sidecar 或 durable log。审批取消传播为 Run 取消，不转成批准。`run` 永不等待隐藏审批。后续 durable 审批必须扩展执行检查点、调用级审批记录、许可/epoch 与既有恢复 Worker；`boundary_turn` 不是审批状态，不能用于继续尚未派发的工具调用，见开发文档第 12 节与 [ADR 0061](adr/0061-cli-reference-application.md)。
+
 ## 依赖规则
 
 - domain 不依赖 ports 或 runtime。
@@ -194,6 +206,9 @@ SessionSpec 的 metadata 保存为独立 JSON 快照，暴露在 RuntimeSession.
 - session_transitions 校验 tool call/result 批次，只把尾部缺失结果暴露为可追加恢复项；非尾部缺口显式失败。
 - session 与 session_jsonl 实现 ports 中的 `SessionStore`，ports 不依赖具体存储。
 - apps 从 `pi_agent_py.api` 导入 `AgentRuntimeBuilder` 和 `AgentRuntime`，并显式选择 Profile、Catalog 与资源所有权。能力注册发生在组装阶段。
+- CLI 只从 `pi_agent_py.api` 导入应用契约与领域/错误类型；`runtime`、`domain`、`ports` 不导入 `cli/`、`argparse` 或 `prompt_toolkit`。`prompt_toolkit` 只在 `[cli]` extra 中，并在 chat 命令运行时惰性导入。
+- CLI 不读取 Runtime 私有字段、不直接调用 `SessionStore.append/record_control`、不代替 Runtime 调度工具；它只用公开 `RuntimeSession`、`RunHandle`、`ApprovalPolicy` 与 `JsonlSessionStore`。
+- CLI sidecar 锁属于应用协议，不是 `SessionStore` 能力；不要把它宣传为 JSONL 的通用多写者安全。即时审批决定不进入 durable state，也不授权重启后的工具执行。
 - 配置文件只在 apps 边界解析一次；runtime/ports/Provider 不读取 YAML 或 `.env`。YAML 只引用密钥变量名，原始密钥只进入冻结的 Provider config 且不进入 repr/诊断。
 - PluginHost 只组合端口实现，Agent/runtime 不反向依赖插件容器。
 - 插件拦截 Hook 失败关闭；观察型 EventSink 由 runtime 隔离失败，不得改变控制流。
@@ -383,3 +398,9 @@ application/evaluation/policy.py 定义强类型策略、批次共享的启动�
 评测工作流以 workflow.py 的 ProviderRequestHook 反馈预算，最终投影由请求快照保存；容器 read/edit/verify 复用 ShellExecutor。精确编辑先验证版本、唯一匹配和 Python 语法，再原子写入；verify 从工作区导出补丁，拥有独立原始基线与候选副本容器，验证同断言红绿结果并绑定 patch SHA-256，不在工作容器运行脚本。completed、verification 与官方 resolved 独立；新段重新验证，不修改主循环。Kimi 默认模型改为 kimi-k2.7-code，旧模型记录可读。
 
 第 59 章的低预算配方位于 evaluation/recipes/qianwen-swebench，作为已有评测端口的运维 Consumer，额外提供 Git 源码快照、调用前金额预留和报告整理。人民币 Meter 不属于 EvaluationPolicy 的通用端口，官方镜像 HTTP/OCI 下载器也不进入 Runtime；两者只在显式执行配方脚本时工作。
+
+### 文本 CLI 参考应用（ADR 0061）
+
+重开带 pending controls 的会话时，CLI 在 `open_session` 启动恢复任务前建立有界订阅，并等待现有队列 idle 后才读取新输入；恢复期间 Ctrl+C 通过公开 Session.abort 取消工作，恢复失败与已提交回答可见。订阅使用 `aclose(discard_pending=False)` 脱离生产者后排空；默认关闭行为不变。普通聊天将存储失败视为致命错误，模型失败仍允许重试。审批只接受能够完整展示的有界标量参数，敏感字段脱敏；未知字段、复合参数或超预算操作默认拒绝。渲染器在每次 model_request_started 清空当前消息的流式比较状态。
+
+`pi_agent_py.cli` 是稳定 API 的应用 Consumer：`entrypoint.py` 用标准库 argparse 解析 `check/chat/run` 与退出码，`assembly.py` 按显式顺序完成会话锁、配置/Profile、JSONL Store、Builder、Runtime 与 Session lease，`console.py` 独占终端输入/输出和有界事件渲染，`approval.py` 实现进程内 `ApprovalPolicy`，`sessions.py` 管理 CLI ID、路径包含和 sidecar 锁。`chat` 使用可选 `[cli]` 的 prompt_toolkit 异步输入，并在 Run 期间用 `signal.signal` 路由 Ctrl+C 到定向 `RunHandle.abort()`；不使用 `asyncio.to_thread(input)`，不假设 `loop.add_signal_handler` 可用。`run` 缓冲最终答案、默认拒绝审批，保证重定向时 stdout 干净且不会等待隐藏输入。事件流仍有界，丢失时提示并展示权威结果；渲染失败不改变 Run 结果。每个 Session 的 JSONL 文件排他创建，sidecar 锁只约束遵守同一协议的 CLI，硬终止遗留锁不自动删除。即时审批不持久化；后续 durable 审批必须扩展既有执行检查点、许可和恢复 Worker，不能复用 `boundary_turn` 作为审批状态或另建工具恢复循环。见 ADR 0061、教程 60、示例 62。

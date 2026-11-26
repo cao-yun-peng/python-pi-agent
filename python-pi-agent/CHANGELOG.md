@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 修复 CLI 四处边界：打开含 durable follow-up 的会话时先处理恢复队列并支持取消，再接收新输入；审批完整展示有界标量参数，未知/复合/超预算参数默认拒绝；会话写入失败停止聊天并返回非零；流式渲染按模型轮次隔离，避免工具调用前说明文字导致最终答案重复。新增恢复、取消、故障注入与审批/渲染回归。EventSubscription.aclose 可显式保留有界积压供关闭后排空，默认仍丢弃。
+
+- 新增可安装的文本 Agent CLI 参考应用（`pi-agent-py` / `python -m pi_agent_py.cli`）：`check` 只做脱敏配置检查，`chat` 流式对话并展示工具状态，`run` 只输出完整最终答案。每个 Session 使用独立 JSONL 文件与 sidecar 占用锁；支持 `--session` 重开、显式 `--data-dir`、assistant/coding Profile 与 SIGINT/EOF/审批取消。新增 `ConsoleApprovalPolicy` 提供进程内即时审批（不持久化、不跨进程复用），`run` 默认拒绝且不会等待隐藏输入；新增有界事件丢失提示、`FakeTool`、59 项 CLI 离线测试、示例 62、教程 60、ADR 0061，并扩展 Ruff/strict mypy 覆盖。未修改核心 loop、durable schema 或 Pi submodule；durable 审批仍需按开发文档第 12 节复用执行检查点与恢复 Worker。
+
 - 主循环与工具执行器共用包内 `_emit_agent_event`，集中组装 Agent envelope；新增工具执行器 fake gate/tool 直接测试，覆盖拒绝、零超时清理和失租传播，并验证共享事件关联字段。保持现有 Agent 构造与 wiring 接线方式。
 
 - 收缩 Agent 内部职责：共享循环协作类型移至 runtime/loop_contracts.py，单次工具快照、校验、审批、Gate、执行和结果变换移至 runtime/tool_execution.py。循环保留模型协议、批次调度与历史提交；公开 API、日志格式和调度语义不变。新增依赖护栏与跨 run 事件身份回归，更新对应阅读路径。

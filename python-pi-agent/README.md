@@ -6,8 +6,8 @@
 |---|---|
 | 版本 | `0.8.0`，0.x 期间稳定入口为 `pi_agent_py.api` |
 | 环境 | Python 3.11 / 3.12 / 3.13，Windows 与 Linux |
-| 验证 | 830 个离线测试（79 个集成用例默认跳过）、Ruff、strict mypy；默认不联网、不产生 API 费用 |
-| 材料 | 59 章教程 · 61 个离线示例 · 60 个 ADR |
+| 验证 | 896 个离线测试（79 个集成用例默认跳过）、Ruff、strict mypy；默认不联网、不产生 API 费用 |
+| 材料 | 60 章教程 · 62 个离线示例 · 61 个 ADR |
 
 ## 30 秒跑通
 
@@ -76,6 +76,7 @@ live    run_settled
 
 - **模型**：DeepSeek / Kimi / GLM / 千问 Chat Completions、TiMi Responses，以及 route / retry / backoff / fallback 组合层。
 - **工具**：schema 校验 → 审批 → 声明式 Gate → 执行，Docker 进程沙箱，六个 workspace 文件工具。
+- **应用接入**：可安装的 `pi-agent-py` 文本 CLI，支持 `check`、交互式 `chat`、单次 `run`、JSONL 会话重开、进程占用锁、流式/工具状态与终端即时审批。
 - **状态**：append-only durable log 作为唯一事实来源，支持 replay、fork、手动与自动 compaction、未决工具调用恢复。
 - **扩展**：事务化 PluginHost、Session 级插件租约、两阶段 Middleware、类型化 `@tool` 装饰器、MCP stdio / HTTP。
 - **观测**：run 级事件订阅、脱敏与隔离 sink、可选 OpenTelemetry、用量账本。
@@ -113,8 +114,8 @@ agent.yaml -> coding_profile -> BashTool -> SandboxedBashExecutor -> Docker work
 
 ## 尚未提供
 
-- 没有通用的 Agent CLI 或 Web 参考应用（仅评测与数据库迁移有专用 CLI），也没有 `inspect` 日志查看工具。
-- JSONL 存储没有跨进程文件锁；需要多写者请使用 PostgreSQL 适配器。
+- 没有全屏 TUI、Web/SSE 参考应用、JSON/RPC 输出模式或 `inspect` 日志查看工具；CLI 是普通文字交互。
+- JSONL 存储本身没有跨进程文件锁；CLI 只提供遵守同一协议的 sidecar 占用保护，不能当通用多写者存储。
 - 沙箱是 Docker 进程隔离，不是 OS 级文件隔离，也没有 `danger-full-access` 模式。
 - 工具并发默认关闭（`max_concurrent_tool_calls=1`）。
 - 没有结构化输出、跨请求 durable 人工审批、多租户凭据隔离。
@@ -131,7 +132,7 @@ agent.yaml -> coding_profile -> BashTool -> SandboxedBashExecutor -> Docker work
 
 下游应用通过 `pi_agent_py.api` 导入 Builder、Runtime、组件规格和扩展端口。稳定导出清单见 [api.py](src/pi_agent_py/api.py)。应用可用 `AgentRuntimeBuilder.with_provider()` 注入自己的 `ModelProvider`，通过 `PluginAPI` 注册工具和 Hook，并通过 `EventSink` 观察运行。
 
-[应用组装示例](examples/24_application_runtime.py) 演示同一 Session 的复用和独立 Agent。离线测试替身由 `pi_agent_py.testing` 提供。
+[应用组装示例](examples/24_application_runtime.py) 演示同一 Session 的复用和独立 Agent。离线测试替身由 `pi_agent_py.testing` 提供。CLI 参考应用见[第 60 章](tutorials/60-agent-cli.md)与[离线示例 62](examples/62_agent_cli_offline.py)。
 
 `RuntimeSession.submit()` 和 `follow_up()` 返回可订阅、可定向取消的 `RunHandle`；`session.usage` 汇总本 Runtime 中该 Session 的用量。参见[观测示例](examples/30_run_observation.py)和[教程](tutorials/29-run-observation.md)。OpenTelemetry 适配器可通过 `pip install ".[otel]"` 安装。
 
@@ -144,6 +145,22 @@ agent.yaml -> coding_profile -> BashTool -> SandboxedBashExecutor -> Docker work
 ## 接入远端工具（MCP）
 
 MCP tools 支持显式插件或 YAML capability 接入，包含真实 stdio、Streamable HTTP、独立连接 owner、输入/输出校验及结果预算。安装 `.[mcp]` 后运行 [stdio 示例 38](examples/38_mcp_stdio_tools.py)、[HTTP 示例 39](examples/39_mcp_http_tools.py)或 [YAML 示例 40](examples/40_mcp_yaml_tools.py)；三者使用本地 fixture 和 FakeProvider。学习顺序为 [Fake 切片](tutorials/36-mcp-fake-tools.md) → [SDK/传输](tutorials/37-mcp-sdk-transports.md) → [配置与秘密边界](tutorials/38-mcp-configured-capability.md)。默认 Catalog 不自动启用 MCP；应用需显式提供连接策略、秘密来源、审批与 Gate。真实进程/loopback 集成通过 `PI_AGENT_MCP_INTEGRATION=1` 单独开启，不访问付费模型。
+
+## Agent CLI 参考应用
+
+安装基础包即可使用帮助、配置检查和单次运行；交互式 `chat` 需要可选终端依赖：
+
+```powershell
+python -m pip install -e ".\python-pi-agent[cli]"
+pi-agent-py --help
+pi-agent-py check --config agent.yaml --env-file .env
+pi-agent-py run --config agent.yaml --env-file .env --data-dir .cache\pi-agent "你好，请介绍一下你能做什么"
+pi-agent-py chat --config agent.yaml --env-file .env --data-dir .cache\pi-agent
+```
+
+`chat` 使用 `--profile assistant|coding`；默认 assistant 不启用工具，配置含 capability 时会明确要求改用 coding。`--session <ID>` 只打开已有会话，不存在直接失败；会话文件位于 `<data-dir>\sessions\<ID>.jsonl`，CLI 生命周期内持有 sidecar 占用锁，第二个进程会明确失败。数据目录可能包含私有会话内容，不应提交到 Git。
+
+审批是**进程内即时审批**：只接受明确的 `y/yes`，`n/no` 和空输入拒绝；`run` 使用默认拒绝策略，不会在重定向场景卡在隐藏输入。退出 CLI 后不能复用批准，也不存在跨进程 durable 审批。完整命令、退出码、输入取消、锁和恢复边界见[第 60 章](tutorials/60-agent-cli.md)、[ADR 0061](docs/adr/0061-cli-reference-application.md)；离线演示运行[示例 62](examples/62_agent_cli_offline.py)。
 
 ## 连接真实模型
 
@@ -234,6 +251,6 @@ workspace 文件端口和 `read` 工具见[第 39 章](tutorials/39-workspace-re
 
 **B. 状态与恢复**：[04 会话存储](tutorials/04-session-runtime.md) · [05 Durable Event Log](tutorials/05-durable-event-log.md) · [06 JSONL 持久化](tutorials/06-jsonl-persistence.md) · [07 会话分叉](tutorials/07-session-fork.md) · [08 ContextStrategy](tutorials/08-context-strategy.md) · [09 Token Budget](tutorials/09-token-budget-context.md) · [10 Durable Compaction](tutorials/10-durable-compaction.md) · [11 自动压缩](tutorials/11-automatic-compaction.md) · [12 插件系统](tutorials/12-plugin-system.md) · [13 安全事件观察](tutorials/13-safe-event-observation.md) · [15 Provenance](tutorials/15-durable-event-provenance.md) · [16 控制状态机](tutorials/16-agent-session-control.md) · [17 Durable Controls](tutorials/17-durable-session-controls.md) · [18 ProviderRequestContext](tutorials/18-provider-request-context.md) · [19 Session 插件](tutorials/19-session-aware-plugins.md)
 
-**C. 组装与扩展**：[20 进程沙箱](tutorials/20-workspace-process-sandbox.md) · [21 Provider 配置](tutorials/21-provider-configuration.md) · [22 GLM](tutorials/22-glm-standard-api.md) · [23 TiMi Responses](tutorials/23-timicc-responses-api.md) · [24 Retry/Backoff/Router](tutorials/24-provider-resilience.md) · [25 AgentRuntime 与生命周期](tutorials/25-application-runtime-assembly.md) · [26 Bash 契约](tutorials/26-bash-tool-contract.md) · [27 Docker Bash](tutorials/27-docker-bash-executor.md) · [28 配置化 Bash Runtime](tutorials/28-configured-bash-runtime.md) · [29 运行观察](tutorials/29-run-observation.md) · [30 SessionSpec](tutorials/30-session-spec.md) · [31 注册外部 Provider](tutorials/31-registered-provider-settings.md) · [32 配置驱动 capability](tutorials/32-configured-capabilities.md) · [33 类型化工具](tutorials/33-tool-decorator.md) · [34 Middleware](tutorials/34-middleware.md) · [39 workspace read](tutorials/39-workspace-read.md) · [40 文件工具](tutorials/40-workspace-file-tools.md) · [41 契约归属](tutorials/41-contract-ownership-and-dependencies.md) · [42 请求记录](tutorials/42-recorded-model-requests.md) · [43 系统提示词](tutorials/43-static-system-prompts.md) · [44 压缩提示词](tutorials/44-structured-compaction-prompts.md) · [55 并发工具波次](tutorials/55-concurrent-tool-waves.md) · [56 受限子会话](tutorials/56-restricted-subagents.md) · [57 千问 Provider](tutorials/57-qianwen-provider.md)
+**C. 组装与扩展**：[20 进程沙箱](tutorials/20-workspace-process-sandbox.md) · [21 Provider 配置](tutorials/21-provider-configuration.md) · [22 GLM](tutorials/22-glm-standard-api.md) · [23 TiMi Responses](tutorials/23-timicc-responses-api.md) · [24 Retry/Backoff/Router](tutorials/24-provider-resilience.md) · [25 AgentRuntime 与生命周期](tutorials/25-application-runtime-assembly.md) · [26 Bash 契约](tutorials/26-bash-tool-contract.md) · [27 Docker Bash](tutorials/27-docker-bash-executor.md) · [28 配置化 Bash Runtime](tutorials/28-configured-bash-runtime.md) · [29 运行观察](tutorials/29-run-observation.md) · [30 SessionSpec](tutorials/30-session-spec.md) · [31 注册外部 Provider](tutorials/31-registered-provider-settings.md) · [32 配置驱动 capability](tutorials/32-configured-capabilities.md) · [33 类型化工具](tutorials/33-tool-decorator.md) · [34 Middleware](tutorials/34-middleware.md) · [39 workspace read](tutorials/39-workspace-read.md) · [40 文件工具](tutorials/40-workspace-file-tools.md) · [41 契约归属](tutorials/41-contract-ownership-and-dependencies.md) · [42 请求记录](tutorials/42-recorded-model-requests.md) · [43 系统提示词](tutorials/43-static-system-prompts.md) · [44 压缩提示词](tutorials/44-structured-compaction-prompts.md) · [55 并发工具波次](tutorials/55-concurrent-tool-waves.md) · [56 受限子会话](tutorials/56-restricted-subagents.md) · [57 千问 Provider](tutorials/57-qianwen-provider.md) · [60 Agent CLI](tutorials/60-agent-cli.md)
 
 **D. 专题**：[35 通用工具接缝](tutorials/35-generic-tool-adapter-seams.md) · [36 MCP Fake 切片](tutorials/36-mcp-fake-tools.md) · [37 MCP 传输](tutorials/37-mcp-sdk-transports.md) · [38 MCP YAML](tutorials/38-mcp-configured-capability.md) · [45 SWE-bench 评测](tutorials/45-swebench-evaluation.md) · [46 串行评测](tutorials/46-serial-evaluation.md) · [47 执行日志契约](tutorials/47-execution-journal-contracts.md) · [48 共享会话 codec](tutorials/48-shared-session-codec.md) · [49 PostgreSQL 会话存储](tutorials/49-postgres-session-store.md) · [50 PostgreSQL 执行存储](tutorials/50-postgres-execution-storage.md) · [51 Redis 租约与心跳](tutorials/51-redis-leases-heartbeat.md) · [52 分布式 Runtime 恢复](tutorials/52-distributed-runtime-resume.md) · [53 恢复 Worker](tutorials/53-session-recovery-workers.md) · [54 开发环境与 benchmark](tutorials/54-distributed-dev-benchmark.md) · [58 评测超时恢复](tutorials/58-evaluation-timeout-recovery.md) · [59 SWE-bench 运维](tutorials/59-swebench-operations.md)

@@ -72,9 +72,11 @@ class EventSubscription:
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
 
-    async def aclose(self) -> None:
+    async def aclose(self, *, discard_pending: bool = True) -> None:
+        """Detach; optionally retain the bounded backlog for a final drain."""
         self._finish()
-        self._queue.clear()
+        if discard_pending:
+            self._queue.clear()
 
     def _finish(self) -> None:
         if not self._closed:
