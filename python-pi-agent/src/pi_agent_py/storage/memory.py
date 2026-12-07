@@ -40,6 +40,14 @@ class InMemorySessionStore:
         validate_session_id(session_id)
         return tuple(self._events_by_session.get(session_id, []))
 
+    async def list_session_ids(self) -> tuple[str, ...]:
+        """Return distinct session IDs in order of first durable appearance."""
+        return tuple(
+            session_id
+            for session_id, events in self._events_by_session.items()
+            if events
+        )
+
     async def append(
         self,
         session_id: str,

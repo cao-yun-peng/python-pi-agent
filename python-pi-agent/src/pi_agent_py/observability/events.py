@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal, Mapping, cast
+from typing import Literal, Mapping, NoReturn, cast, get_args
 
-from ..domain import AgentEvent, AgentEventEnvelope, EventChannel, EventKind, JSONValue
+from ..domain import (
+    AGENT_EVENT_SCHEMA_VERSION,
+    AgentEvent,
+    AgentEventEnvelope,
+    EventChannel,
+    EventKind,
+    JSONValue,
+)
+from ..errors import SessionReplayError
 from ..ports import EventSink
 
 
@@ -331,6 +340,135 @@ def serialize_agent_event(event: AgentEvent) -> str:
         separators=(",", ":"),
         sort_keys=True,
     )
+
+
+_EVENT_RECORD_KEYS = frozenset(
+    {
+        "schema_version",
+        "event_id",
+        "occurred_at",
+        "source",
+        "channel",
+        "kind",
+        "session_id",
+        "run_id",
+        "turn_id",
+        "request_id",
+        "attempt_id",
+        "span_id",
+        "parent_span_id",
+        "duration_ms",
+        "durable_event_id",
+        "metadata",
+        "payload",
+    }
+)
+_VALID_EVENT_CHANNELS: frozenset[str] = frozenset(get_args(EventChannel))
+_VALID_EVENT_KINDS: frozenset[str] = frozenset(get_args(EventKind))
+
+
+def _strict_json_object(pairs: Sequence[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str) -> NoReturn:
+    raise ValueError(f"non-finite JSON constant: {value}")
+
+
+def _require_event_string(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must be a non-empty string")
+    return value
+
+
+def _require_optional_event_string(value: object, label: str) -> str | None:
+    if value is None:
+        return None
+    return _require_event_string(value, label)
+
+
+def _require_non_negative_number(value: object, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError(f"{label} must be a finite non-negative number")
+    return float(value)
+
+
+def _require_json_mapping(value: object, label: str) -> dict[str, JSONValue]:
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise ValueError(f"{label} must be a JSON object")
+    return cast(dict[str, JSONValue], value)
+
+
+def deserialize_agent_event(
+    line: str,
+    *,
+    line_number: int | None = None,
+) -> AgentEvent:
+    """Strictly decode one JSONL observer event produced by serialize_agent_event."""
+    location = f" at line {line_number}" if line_number is not None else ""
+    if not isinstance(line, str) or not line.strip():
+        raise SessionReplayError(f"empty observer event record{location}")
+    try:
+        raw: object = json.loads(
+            line,
+            object_pairs_hook=_strict_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (json.JSONDecodeError, ValueError) as error:
+        raise SessionReplayError(f"invalid observer event JSON{location}") from error
+
+    try:
+        if not isinstance(raw, dict):
+            raise ValueError("observer event record must be a JSON object")
+        if set(raw) != _EVENT_RECORD_KEYS:
+            raise ValueError("observer event record keys do not match schema")
+        schema_version = raw["schema_version"]
+        if type(schema_version) is not int or schema_version != AGENT_EVENT_SCHEMA_VERSION:
+            raise ValueError(f"unsupported observer event schema version: {schema_version!r}")
+
+        channel = _require_event_string(raw["channel"], "channel")
+        if channel not in _VALID_EVENT_CHANNELS:
+            raise ValueError(f"unsupported observer event channel: {channel}")
+        kind = _require_event_string(raw["kind"], "kind")
+        if kind not in _VALID_EVENT_KINDS:
+            raise ValueError(f"unsupported observer event kind: {kind}")
+
+        duration_raw = raw["duration_ms"]
+        duration_ms = (
+            None
+            if duration_raw is None
+            else _require_non_negative_number(duration_raw, "duration_ms")
+        )
+        envelope = AgentEventEnvelope(
+            schema_version=schema_version,
+            event_id=_require_event_string(raw["event_id"], "event_id"),
+            occurred_at=_require_non_negative_number(raw["occurred_at"], "occurred_at"),
+            source=_require_event_string(raw["source"], "source"),
+            session_id=_require_optional_event_string(raw["session_id"], "session_id"),
+            run_id=_require_optional_event_string(raw["run_id"], "run_id"),
+            turn_id=_require_optional_event_string(raw["turn_id"], "turn_id"),
+            request_id=_require_optional_event_string(raw["request_id"], "request_id"),
+            attempt_id=_require_optional_event_string(raw["attempt_id"], "attempt_id"),
+            span_id=_require_optional_event_string(raw["span_id"], "span_id"),
+            parent_span_id=_require_optional_event_string(raw["parent_span_id"], "parent_span_id"),
+            duration_ms=duration_ms,
+            durable_event_id=_require_optional_event_string(raw["durable_event_id"], "durable_event_id"),
+            metadata=_require_json_mapping(raw["metadata"], "metadata"),
+        )
+        payload = _require_json_mapping(raw["payload"], "payload")
+        return AgentEvent(
+            kind=cast(EventKind, kind),
+            channel=cast(EventChannel, channel),
+            payload=payload,
+            envelope=envelope,
+        )
+    except (KeyError, TypeError, ValueError, RecursionError) as error:
+        raise SessionReplayError(f"invalid observer event record{location}") from error
 
 
 def redact_event(

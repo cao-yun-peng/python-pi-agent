@@ -1,0 +1,72 @@
+version: 1
+
+# Keep non-secret provider settings here. Copy this file to agent.yaml and
+# switch name/model as needed. Never add an inline api_key field.
+provider:
+  name: qianwen
+  api_key_env: DASHSCOPE_API_KEY
+  model: deepseek-v4.1-flash
+  base_url: https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1
+  timeout_seconds: 120
+  thinking: enabled
+  reasoning_effort: high
+  max_tokens: 16000
+
+# Optional retry/backoff limits for ResilientModelRuntime. Fallback providers are
+# still assembled explicitly so each credential and compatibility rule is clear.
+resilience:
+  enabled: false
+  max_attempts_per_provider: 2
+  max_total_attempts: 4
+  max_elapsed_seconds: 30
+  base_delay_seconds: 0.25
+  max_delay_seconds: 8
+
+# Optional Docker-backed Bash capability. Presence enables the tool; every call
+# still requires an ApprovalPolicy decision. The image must already exist and
+# contain /bin/bash. Relative workspace_root is resolved from this YAML file.
+# bash:
+#   provider: docker
+#   workspace_root: .
+#   image: local/pi-agent-python:locked
+#   docker_executable: docker
+#   mode: workspace-write
+#   default_timeout_seconds: 120
+#   max_timeout_seconds: 600
+#   max_output_bytes: 1000000
+#   network_enabled: false
+
+# The Qianwen endpoint above uses a matching pay-as-you-go API key.
+# Token Plan keys require their own endpoint. Replace the provider block when
+# switching platforms; do not append duplicate provider keys.
+# Kimi official API alternative:
+# provider:
+#   name: kimi
+#   api_key_env: MOONSHOT_API_KEY
+#   model: kimi-k2.7-code
+#   base_url: https://api.moonshot.cn/v1
+#   thinking: enabled
+#   thinking_keep: all
+#   max_tokens: 16000
+
+# GLM standard API alternative:
+# provider:
+#   name: glm
+#   api_key_env: ZAI_API_KEY
+#   model: glm-5.3
+#   base_url: https://open.bigmodel.cn/api/paas/v4
+#   timeout_seconds: 120
+#   thinking: enabled
+#   reasoning_effort: high
+#   max_tokens: 16000
+
+# TiMi CC Responses API alternative (Codex / GPT / Grok):
+# provider:
+#   name: timicc
+#   api_key_env: TIMI_CC_API_KEY
+#   model: gpt-6-astra
+#   base_url: https://timicc.com/v1
+#   timeout_seconds: 120
+#   reasoning_effort: high
+#   reasoning_summary: auto
+#   max_output_tokens: 16000

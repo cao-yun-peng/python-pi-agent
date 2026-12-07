@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import signal
 import sys
 import threading
@@ -27,6 +28,8 @@ from ..api import (
     CapabilityCatalog,
     ConfigurationError,
     DenyByDefaultApprovalPolicy,
+    EventRedactionPolicy,
+    LoadedTrajectoryInspection,
     ModelProvider,
     ProviderCatalog,
     RunHandle,
@@ -40,8 +43,13 @@ from ..api import (
     default_capability_catalog,
     default_provider_catalog,
     format_config_diagnostics,
+    format_inspection_summary,
     load_app_config,
+    load_case_trajectory_inspection,
+    load_cli_session_inspection,
+    load_files_trajectory_inspection,
     parse_app_config,
+    render_inspection_html,
 )
 from .approval import ConsoleApprovalPolicy
 from .assembly import (
@@ -147,6 +155,22 @@ async def run_cli_async(
         return error.exit_code
 
 
+@dataclass(frozen=True, slots=True)
+class _InspectOptions:
+    """Typed read-only trajectory inspection options parsed at the CLI boundary."""
+
+    mode: str
+    case_dir: Path | None
+    data_dir: Path | None
+    session_file: Path | None
+    requests_dir: Path | None
+    trace_files: tuple[Path, ...]
+    session: str | None
+    redact: bool
+    html_out: Path | None
+    json_out: Path | None
+
+
 async def _run_cli_async_impl(
     argv: Sequence[str] | None,
     selected: CliServices,
@@ -163,6 +187,8 @@ async def _run_cli_async_impl(
         return EXIT_USAGE
     if isinstance(parsed, int):
         return parsed
+    if isinstance(parsed, _InspectOptions):
+        return await _inspect_command(parsed, stdout, stderr)
     options = parsed
 
     if options.command == "check":
@@ -197,7 +223,7 @@ async def _run_cli_async_impl(
 
 def _parse_options(
     arguments: list[str], stdout: TextIO, stderr: TextIO
-) -> CliOptions | int:
+) -> CliOptions | _InspectOptions | int:
     parser = _build_parser()
     if not arguments:
         with redirect_stdout(stderr):
@@ -210,6 +236,8 @@ def _parse_options(
             return int(error.code) if isinstance(error.code, int) else EXIT_USAGE
 
     command_value = namespace.command
+    if command_value == "inspect":
+        return _parse_inspect_options(namespace)
     if command_value not in ("check", "chat", "run"):
         return EXIT_USAGE
     command = cast(CommandName, command_value)
@@ -299,7 +327,194 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_common_options(run)
     _add_session_options(run)
     run.add_argument("prompt", help="non-empty prompt text")
+
+    inspect_cmd = subcommands.add_parser(
+        "inspect",
+        help="inspect saved session, request, and trace artifacts offline",
+        description=(
+            "Read-only offline trajectory alignment and diagnostics. Never "
+            "builds a Runtime, acquires a CLI session lock, starts Docker/MCP, "
+            "or calls a model."
+        ),
+    )
+    inspect_cmd.add_argument(
+        "--case-dir",
+        type=Path,
+        default=None,
+        help="single-segment evaluation task directory or multi-segment case directory",
+    )
+    inspect_cmd.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="CLI session data directory (defaults to ./.cache/pi-agent with --session)",
+    )
+    inspect_cmd.add_argument(
+        "--session",
+        default=None,
+        metavar="ID",
+        help="session ID to select (required for CLI data-dir mode or multi-session logs)",
+    )
+    inspect_cmd.add_argument(
+        "--session-file",
+        type=Path,
+        default=None,
+        help="explicit JSONL session event file",
+    )
+    inspect_cmd.add_argument(
+        "--requests-dir",
+        type=Path,
+        default=None,
+        help="explicit FileModelRequestStore directory",
+    )
+    inspect_cmd.add_argument(
+        "--trace-file",
+        type=Path,
+        action="append",
+        default=None,
+        help="optional JSONL observer trace file (repeatable)",
+    )
+    inspect_cmd.add_argument(
+        "--redact",
+        action="store_true",
+        help="redact message content, thinking, tool arguments, and sensitive keys",
+    )
+    inspect_cmd.add_argument(
+        "--html",
+        type=Path,
+        default=None,
+        help="write a self-contained offline HTML time-travel report to this path",
+    )
+    inspect_cmd.add_argument(
+        "--json",
+        type=Path,
+        default=None,
+        help="write structured JSON trajectory diagnostics and turns to this path",
+    )
     return parser
+
+
+def _parse_inspect_options(namespace: argparse.Namespace) -> _InspectOptions:
+    case_dir = _absolute_path(namespace.case_dir) if namespace.case_dir is not None else None
+    data_dir = _absolute_path(namespace.data_dir) if namespace.data_dir is not None else None
+    session_file = (
+        _absolute_path(namespace.session_file)
+        if namespace.session_file is not None
+        else None
+    )
+    requests_dir = (
+        _absolute_path(namespace.requests_dir)
+        if namespace.requests_dir is not None
+        else None
+    )
+    trace_files = tuple(
+        _absolute_path(path) for path in (namespace.trace_file or ())
+    )
+    raw_session: str | None = namespace.session
+    if raw_session is not None and (not isinstance(raw_session, str) or not raw_session.strip()):
+        raise CliUsageError("--session must be a non-empty string")
+    session = raw_session.strip() if raw_session is not None else None
+
+    if case_dir is not None:
+        if any(item is not None for item in (data_dir, session_file, requests_dir)) or trace_files:
+            raise CliUsageError(
+                "--case-dir cannot be combined with --data-dir, --session-file, --requests-dir, or --trace-file"
+            )
+        mode = "case"
+    elif session_file is not None or requests_dir is not None:
+        if data_dir is not None:
+            raise CliUsageError(
+                "--data-dir cannot be combined with --session-file or --requests-dir"
+            )
+        mode = "files"
+    else:
+        if trace_files:
+            raise CliUsageError(
+                "--trace-file requires --session-file or --requests-dir"
+            )
+        if session is None:
+            raise CliUsageError(
+                "inspect requires --case-dir, --session-file/--requests-dir, or --session ID"
+            )
+        validate_session_id(session)
+        data_dir = data_dir or _absolute_path(Path(".cache/pi-agent"))
+        mode = "cli"
+
+    html_out = _absolute_path(namespace.html) if namespace.html is not None else None
+    json_out = _absolute_path(namespace.json) if namespace.json is not None else None
+    return _InspectOptions(
+        mode=mode,
+        case_dir=case_dir,
+        data_dir=data_dir,
+        session_file=session_file,
+        requests_dir=requests_dir,
+        trace_files=trace_files,
+        session=session,
+        redact=bool(namespace.redact),
+        html_out=html_out,
+        json_out=json_out,
+    )
+
+
+async def _inspect_command(
+    options: _InspectOptions,
+    stdout: TextIO,
+    stderr: TextIO,
+) -> int:
+    redaction = EventRedactionPolicy() if options.redact else None
+    try:
+        loaded: LoadedTrajectoryInspection
+        if options.mode == "case":
+            assert options.case_dir is not None
+            loaded = await load_case_trajectory_inspection(
+                options.case_dir,
+                session_id=options.session,
+                redaction=redaction,
+            )
+        elif options.mode == "files":
+            loaded = await load_files_trajectory_inspection(
+                session_file=options.session_file,
+                requests_dir=options.requests_dir,
+                trace_files=options.trace_files,
+                session_id=options.session,
+                redaction=redaction,
+            )
+        else:
+            assert options.data_dir is not None and options.session is not None
+            loaded = await load_cli_session_inspection(
+                options.data_dir,
+                options.session,
+                redaction=redaction,
+            )
+    except ConfigurationError as error:
+        stderr.write(f"error: {error}\n")
+        stderr.flush()
+        return EXIT_USAGE
+    except (SessionStorageError, SessionReplayError, OSError) as error:
+        stderr.write(f"error: {error}\n")
+        stderr.flush()
+        return EXIT_FAILURE
+
+    try:
+        if options.json_out is not None:
+            options.json_out.parent.mkdir(parents=True, exist_ok=True)
+            serialized_json = (
+                json.dumps(loaded.to_dict(), ensure_ascii=False, indent=2, allow_nan=False)
+                + "\n"
+            )
+            options.json_out.write_text(serialized_json, encoding="utf-8", newline="\n")
+        if options.html_out is not None:
+            options.html_out.parent.mkdir(parents=True, exist_ok=True)
+            rendered_html = render_inspection_html(loaded)
+            options.html_out.write_text(rendered_html, encoding="utf-8", newline="\n")
+    except (OSError, TypeError, ValueError) as error:
+        stderr.write(f"error: failed to write inspection artifact: {error}\n")
+        stderr.flush()
+        return EXIT_FAILURE
+
+    stdout.write(format_inspection_summary(loaded))
+    stdout.flush()
+    return EXIT_OK
 
 
 def _add_common_options(parser: argparse.ArgumentParser) -> None:

@@ -98,6 +98,11 @@ _STABLE_EXPORTS = frozenset(
     parse_app_config format_config_diagnostics
     CapabilityCatalog CapabilityConfigContext CapabilityFactory CapabilityRegistration
     CapabilitySettings CapabilitySettingsParser ConfiguredCapability default_capability_catalog
+    deserialize_agent_event EditFailureReason InspectedCompactionRequest InspectedToolCall
+    InspectedTurn PrefixChangeReason ToolOutcome TrajectoryDiagnostics TrajectoryInspection
+    TurnStatus build_trajectory_inspection InspectionTopology LoadedTrajectoryInspection
+    format_inspection_summary load_case_trajectory_inspection load_cli_session_inspection
+    load_files_trajectory_inspection render_inspection_html
     """.split()
 )
 

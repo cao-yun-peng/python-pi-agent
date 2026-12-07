@@ -53,6 +53,16 @@ class JsonlSessionStore:
 
         return tuple(event for event in events if event.session_id == session_id)
 
+    async def list_session_ids(self) -> tuple[str, ...]:
+        """Return distinct session IDs in order of first durable appearance."""
+        async with self._lock:
+            events = await self._read_all_events()
+
+        seen: dict[str, None] = {}
+        for event in events:
+            seen.setdefault(event.session_id, None)
+        return tuple(seen)
+
     async def append(
         self,
         session_id: str,

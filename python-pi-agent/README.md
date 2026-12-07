@@ -7,7 +7,7 @@
 | 版本 | `0.8.0`，0.x 期间稳定入口为 `pi_agent_py.api` |
 | 环境 | Python 3.11 / 3.12 / 3.13，Windows 与 Linux |
 | 验证 | 896 个离线测试（79 个集成用例默认跳过）、Ruff、strict mypy；默认不联网、不产生 API 费用 |
-| 材料 | 60 章教程 · 62 个离线示例 · 61 个 ADR |
+| 材料 | 61 章教程 · 63 个离线示例 · 62 个 ADR |
 
 ## 30 秒跑通
 
@@ -68,15 +68,17 @@ live    run_settled
 | A. 最小核心 | 一次 run 如何消费流、提交消息、进入 settled | 01–03、14 |
 | B. 状态与恢复 | durable event log、replay、控制面、压缩与恢复 | 04–13、15–19 |
 | C. 组装与扩展 | 配置、Catalog、Builder、插件、Middleware、工具与沙箱 | 20–34、39–44、55–57 |
-| D. 专题（可选） | MCP、分布式执行、SWE-bench 评测与运维 | 35–38、45–54、58–59 |
+| D. 专题（可选） | MCP、分布式执行、SWE-bench 评测、离线轨迹检视与运维 | 35–38、45–54、58–59、61 |
 
 逐章链接见文末[附录](#附录逐章索引)。想直接读代码，可以从[架构文档的五个入口](docs/architecture.md#读代码的五个入口)开始。
+
+读代码被某个语言特性或并发用法绊住时，先查[知识组块索引](docs/knowledge-chunks.md)：它按"缺哪个组块会在哪里卡住"列出 45 个可独立补齐的小块，并给出症状索引与最小启动包。
 
 ## 已经具备
 
 - **模型**：DeepSeek / Kimi / GLM / 千问 Chat Completions、TiMi Responses，以及 route / retry / backoff / fallback 组合层。
 - **工具**：schema 校验 → 审批 → 声明式 Gate → 执行，Docker 进程沙箱，六个 workspace 文件工具。
-- **应用接入**：可安装的 `pi-agent-py` 文本 CLI，支持 `check`、交互式 `chat`、单次 `run`、JSONL 会话重开、进程占用锁、流式/工具状态与终端即时审批。
+- **应用接入**：可安装的 `pi-agent-py` 文本 CLI，支持 `check`、交互式 `chat`、单次 `run`、只读离线检视 `inspect`（导出诊断 JSON 与零外联防 XSS 单文件 Time-Travel HTML）、JSONL 会话重开、进程占用锁、流式/工具状态与终端即时审批。
 - **状态**：append-only durable log 作为唯一事实来源，支持 replay、fork、手动与自动 compaction、未决工具调用恢复。
 - **扩展**：事务化 PluginHost、Session 级插件租约、两阶段 Middleware、类型化 `@tool` 装饰器、MCP stdio / HTTP。
 - **观测**：run 级事件订阅、脱敏与隔离 sink、可选 OpenTelemetry、用量账本。
@@ -114,7 +116,7 @@ agent.yaml -> coding_profile -> BashTool -> SandboxedBashExecutor -> Docker work
 
 ## 尚未提供
 
-- 没有全屏 TUI、Web/SSE 参考应用、JSON/RPC 输出模式或 `inspect` 日志查看工具；CLI 是普通文字交互。
+- 没有全屏 TUI、Web/SSE 参考应用或交互式 JSON/RPC 输出模式；CLI 是普通文字交互，日志检视由离线只读 `pi-agent-py inspect` 提供。
 - JSONL 存储本身没有跨进程文件锁；CLI 只提供遵守同一协议的 sidecar 占用保护，不能当通用多写者存储。
 - 沙箱是 Docker 进程隔离，不是 OS 级文件隔离，也没有 `danger-full-access` 模式。
 - 工具并发默认关闭（`max_concurrent_tool_calls=1`）。
@@ -156,11 +158,12 @@ pi-agent-py --help
 pi-agent-py check --config agent.yaml --env-file .env
 pi-agent-py run --config agent.yaml --env-file .env --data-dir .cache\pi-agent "你好，请介绍一下你能做什么"
 pi-agent-py chat --config agent.yaml --env-file .env --data-dir .cache\pi-agent
+pi-agent-py inspect --data-dir .cache\pi-agent --session <SESSION_ID> --html .tmp\inspect.html
 ```
 
 `chat` 使用 `--profile assistant|coding`；默认 assistant 不启用工具，配置含 capability 时会明确要求改用 coding。`--session <ID>` 只打开已有会话，不存在直接失败；会话文件位于 `<data-dir>\sessions\<ID>.jsonl`，CLI 生命周期内持有 sidecar 占用锁，第二个进程会明确失败。数据目录可能包含私有会话内容，不应提交到 Git。
 
-审批是**进程内即时审批**：只接受明确的 `y/yes`，`n/no` 和空输入拒绝；`run` 使用默认拒绝策略，不会在重定向场景卡在隐藏输入。退出 CLI 后不能复用批准，也不存在跨进程 durable 审批。完整命令、退出码、输入取消、锁和恢复边界见[第 60 章](tutorials/60-agent-cli.md)、[ADR 0061](docs/adr/0061-cli-reference-application.md)；离线演示运行[示例 62](examples/62_agent_cli_offline.py)。
+审批是**进程内即时审批**：只接受明确的 `y/yes`，`n/no` 和空输入拒绝；`run` 使用默认拒绝策略，不会在重定向场景卡在隐藏输入。退出 CLI 后不能复用批准，也不存在跨进程 durable 审批。完整命令、退出码、输入取消、锁和恢复边界见[第 60 章](tutorials/60-agent-cli.md)、[ADR 0061](docs/adr/0061-cli-reference-application.md)；离线演示运行[示例 62](examples/62_agent_cli_offline.py)。离线轨迹对齐、KV Prefix 破坏诊断与 Time-Travel HTML 检视器见[第 61 章](tutorials/61-trajectory-inspection.md)、[ADR 0062](docs/adr/0062-offline-trajectory-inspection.md) 与[离线示例 63](examples/63_trajectory_inspector.py)。
 
 ## 连接真实模型
 
@@ -253,4 +256,4 @@ workspace 文件端口和 `read` 工具见[第 39 章](tutorials/39-workspace-re
 
 **C. 组装与扩展**：[20 进程沙箱](tutorials/20-workspace-process-sandbox.md) · [21 Provider 配置](tutorials/21-provider-configuration.md) · [22 GLM](tutorials/22-glm-standard-api.md) · [23 TiMi Responses](tutorials/23-timicc-responses-api.md) · [24 Retry/Backoff/Router](tutorials/24-provider-resilience.md) · [25 AgentRuntime 与生命周期](tutorials/25-application-runtime-assembly.md) · [26 Bash 契约](tutorials/26-bash-tool-contract.md) · [27 Docker Bash](tutorials/27-docker-bash-executor.md) · [28 配置化 Bash Runtime](tutorials/28-configured-bash-runtime.md) · [29 运行观察](tutorials/29-run-observation.md) · [30 SessionSpec](tutorials/30-session-spec.md) · [31 注册外部 Provider](tutorials/31-registered-provider-settings.md) · [32 配置驱动 capability](tutorials/32-configured-capabilities.md) · [33 类型化工具](tutorials/33-tool-decorator.md) · [34 Middleware](tutorials/34-middleware.md) · [39 workspace read](tutorials/39-workspace-read.md) · [40 文件工具](tutorials/40-workspace-file-tools.md) · [41 契约归属](tutorials/41-contract-ownership-and-dependencies.md) · [42 请求记录](tutorials/42-recorded-model-requests.md) · [43 系统提示词](tutorials/43-static-system-prompts.md) · [44 压缩提示词](tutorials/44-structured-compaction-prompts.md) · [55 并发工具波次](tutorials/55-concurrent-tool-waves.md) · [56 受限子会话](tutorials/56-restricted-subagents.md) · [57 千问 Provider](tutorials/57-qianwen-provider.md) · [60 Agent CLI](tutorials/60-agent-cli.md)
 
-**D. 专题**：[35 通用工具接缝](tutorials/35-generic-tool-adapter-seams.md) · [36 MCP Fake 切片](tutorials/36-mcp-fake-tools.md) · [37 MCP 传输](tutorials/37-mcp-sdk-transports.md) · [38 MCP YAML](tutorials/38-mcp-configured-capability.md) · [45 SWE-bench 评测](tutorials/45-swebench-evaluation.md) · [46 串行评测](tutorials/46-serial-evaluation.md) · [47 执行日志契约](tutorials/47-execution-journal-contracts.md) · [48 共享会话 codec](tutorials/48-shared-session-codec.md) · [49 PostgreSQL 会话存储](tutorials/49-postgres-session-store.md) · [50 PostgreSQL 执行存储](tutorials/50-postgres-execution-storage.md) · [51 Redis 租约与心跳](tutorials/51-redis-leases-heartbeat.md) · [52 分布式 Runtime 恢复](tutorials/52-distributed-runtime-resume.md) · [53 恢复 Worker](tutorials/53-session-recovery-workers.md) · [54 开发环境与 benchmark](tutorials/54-distributed-dev-benchmark.md) · [58 评测超时恢复](tutorials/58-evaluation-timeout-recovery.md) · [59 SWE-bench 运维](tutorials/59-swebench-operations.md)
+**D. 专题**：[35 通用工具接缝](tutorials/35-generic-tool-adapter-seams.md) · [36 MCP Fake 切片](tutorials/36-mcp-fake-tools.md) · [37 MCP 传输](tutorials/37-mcp-sdk-transports.md) · [38 MCP YAML](tutorials/38-mcp-configured-capability.md) · [45 SWE-bench 评测](tutorials/45-swebench-evaluation.md) · [46 串行评测](tutorials/46-serial-evaluation.md) · [47 执行日志契约](tutorials/47-execution-journal-contracts.md) · [48 共享会话 codec](tutorials/48-shared-session-codec.md) · [49 PostgreSQL 会话存储](tutorials/49-postgres-session-store.md) · [50 PostgreSQL 执行存储](tutorials/50-postgres-execution-storage.md) · [51 Redis 租约与心跳](tutorials/51-redis-leases-heartbeat.md) · [52 分布式 Runtime 恢复](tutorials/52-distributed-runtime-resume.md) · [53 恢复 Worker](tutorials/53-session-recovery-workers.md) · [54 开发环境与 benchmark](tutorials/54-distributed-dev-benchmark.md) · [58 评测超时恢复](tutorials/58-evaluation-timeout-recovery.md) · [59 SWE-bench 运维](tutorials/59-swebench-operations.md) · [61 离线轨迹检视](tutorials/61-trajectory-inspection.md)

@@ -167,3 +167,9 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 最小实现 | 完整实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|---|
 | 下游应用接线、终端输入所有权、进程级占用、即时审批边界 | `cli/entrypoint.py` 的 argparse/退出码、`assembly.py` 的显式组装与回滚、`console.py` 的 `LineReader`/渲染 | 可安装 `pi-agent-py` 的 check/chat/run；JSONL 每会话独立文件与 sidecar 锁；有界 RunHandle 事件流；`prompt_toolkit` 可选 extra 与 SIGINT 路由；`ConsoleApprovalPolicy` | test_cli（help/check/两轮/run 输出/工具/失败/事件丢失/重开/损坏日志/配置 capability Gate/取消/EOF）；test_cli_console（脱敏、渲染、审批状态机）；test_cli_sessions（ID/路径/锁/子进程竞争） | [第 60 章](../tutorials/60-agent-cli.md)、示例 62、ADR 0061；能说明 CLI 为何不提交 durable 消息、sidecar 锁不等于 JSONL 多写者安全、`boundary_turn` 不能承载持久审批，以及后续 durable 审批必须复用执行检查点与恢复 Worker |
+
+## 离线轨迹对齐与 Time-Travel 检视器（ADR 0062）
+
+| 理论 | 最小实现 | 完整实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|---|
+| 持久历史与单次请求投影分离、KV 前缀稳定性、遗忘重读 vs 修改后核验、不可信文本离线渲染安全 | `observability/events.py::deserialize_agent_event`、`storage` 只读 `list_session_ids`、`observability/inspection.py` 纯函数对齐与 `TrajectoryDiagnostics` | `application/inspection.py` 多拓扑只读加载（显式文件、CLI 会话、单段/多段 `segments/segment-*` 评测目录）、防 XSS 零外联 CSP 单文件 HTML 渲染、`pi-agent-py inspect` CLI 与 `pi_agent_py.api` 导出 | `test_trajectory_inspection`（乱序请求、重试、悬空取消请求、头/尾注入前缀保留率、编辑后重读 vs 裁剪后重读、脱敏指标不变性）；`test_application_inspection`（多段合并、`</script>` 防注入与 JSON 无损还原）；`test_cli_inspect` | [第 61 章](../tutorials/61-trajectory-inspection.md)、示例 63、ADR 0062；能从离线产物定位 KV Cache 击穿位置与原因，区分合法核验重读与裁剪遗忘重读，并证明不可信任务代码在 HTML 报告中无法触发脚本注入或外联请求 |
