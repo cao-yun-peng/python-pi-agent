@@ -14,8 +14,9 @@ from pi_agent_py.application.evaluation.workflow import AssertionVerifier, Budge
 from pi_agent_py.application.evaluation.tasks import CodingTask
 from pi_agent_py.application.evaluation.runner import run_task
 from pi_agent_py.application.evaluation.policy import EvaluationPolicy
-from pi_agent_py.domain import ContextPlan, Message, ProviderRequestContext, ShellCollectedOutput, ShellExecSpec, ShellRunResult, ToolCall, ToolExecutionContext
+from pi_agent_py.domain import ContextPlan, DurableSessionEvent, Message, ProviderRequestContext, RecordedModelRequest, ShellCollectedOutput, ShellExecSpec, ShellRunResult, ToolCall, ToolExecutionContext
 from pi_agent_py.domain import Finish, ModelRequestTarget, TextDelta
+from pi_agent_py.observability.inspection import build_trajectory_inspection
 from pi_agent_py.testing import FakeProvider
 
 
@@ -25,6 +26,12 @@ async def invoke(tool, arguments):
 
 
 TASK = CodingTask('demo__project-1', 'demo/project', 'a' * 40, 'Fix the defect.', 'fixture:local')
+
+
+def _agent_context(request_number, request_id=None, run_id="r1"):
+    rid = request_id or f"req-{request_number}"
+    return ProviderRequestContext(rid, rid + "-a1", "agent_turn", request_number,
+                                  run_id=run_id, turn_id=f"{run_id}:turn:{request_number}", session_id="s1")
 
 
 class LocalEnvironment:
@@ -94,6 +101,112 @@ class BudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"seconds_remaining_at_preparation": 9', result.messages[1].content)
         self.assertIn("FINALIZATION", result.messages[1].content)
         self.assertEqual(plan.messages, messages)
+
+
+class BudgetPlacementTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tail_inline_appends_without_adding_a_system_turn(self):
+        feedback = BudgetFeedback(5, 100, clock=lambda: 0.0, placement="tail_inline")
+        messages = (Message("system", "rules"), Message("user", "task"))
+        plan = ContextPlan(messages, len(messages))
+        result = await feedback.prepare(_agent_context(1), plan)
+        self.assertEqual([message.role for message in result.messages], ["system", "user"])
+        self.assertEqual(result.messages[0], messages[0])
+        self.assertTrue(result.messages[-1].content.startswith("task"))
+        self.assertIn("[Evaluation feedback", result.messages[-1].content)
+        self.assertEqual(result.source_message_count, 2)
+        self.assertEqual(plan.messages, messages)
+
+    async def test_late_only_tail_is_silent_until_finalization(self):
+        feedback = BudgetFeedback(20, 1000, clock=lambda: 0.0, placement="late_only_tail")
+        messages = (Message("system", "rules"), Message("user", "task"),
+                    Message("assistant", "", tool_calls=(ToolCall("c1", "read", {"path": "a"}),)),
+                    Message("tool", "body", tool_call_id="c1", tool_name="read"))
+        plan = ContextPlan(messages, len(messages))
+        early = await feedback.prepare(_agent_context(5), plan)
+        self.assertEqual(early.messages, plan.messages)
+        late = await feedback.prepare(_agent_context(15), plan)
+        self.assertEqual([message.role for message in late.messages],
+                         ["system", "user", "assistant", "tool"])
+        self.assertTrue(late.messages[-1].content.startswith("body"))
+        self.assertIn("[Evaluation feedback", late.messages[-1].content)
+
+    async def test_late_only_tail_injects_once_the_patch_is_verified(self):
+        class Verified:
+            async def progress(self):
+                return {"status": "red_green", "current_patch_verified": True}
+
+        feedback = BudgetFeedback(40, 1000, clock=lambda: 0.0, verifier=Verified(),
+                                  placement="late_only_tail")
+        messages = (Message("system", "rules"), Message("user", "task"))
+        result = await feedback.prepare(_agent_context(2), ContextPlan(messages, len(messages)))
+        self.assertEqual([message.role for message in result.messages], ["system", "user"])
+        self.assertIn("[Evaluation feedback", result.messages[-1].content)
+
+
+class BudgetInspectionTests(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _events(messages):
+        events, sequence = [], 0
+        for turn_id, message in messages:
+            sequence += 1
+            events.append(DurableSessionEvent(
+                "s1", sequence, "message_committed", message=message,
+                run_id="r1" if turn_id else None, turn_id=turn_id))
+        return tuple(events)
+
+    async def test_late_only_tail_keeps_normal_turn_prefix_and_silence(self):
+        system, user = Message("system", "sys"), Message("user", "task")
+        a0 = Message("assistant", "", tool_calls=(ToolCall("c0", "read", {"path": "f0"}),))
+        t0 = Message("tool", "body0", tool_call_id="c0", tool_name="read")
+        a1 = Message("assistant", "", tool_calls=(ToolCall("c1", "read", {"path": "f1"}),))
+        t1 = Message("tool", "body1", tool_call_id="c1", tool_name="read")
+        events = self._events([
+            (None, system), ("r1:turn:1", user), ("r1:turn:1", a0),
+            ("r1:turn:1", t0), ("r1:turn:2", a1), ("r1:turn:2", t1),
+        ])
+        feedback = BudgetFeedback(40, 1000, clock=lambda: 0.0, placement="late_only_tail")
+        first = await feedback.prepare(_agent_context(1), ContextPlan((system, user), 2))
+        second = await feedback.prepare(_agent_context(2),
+                                        ContextPlan((system, user, a0, t0), 4))
+        requests = (
+            RecordedModelRequest(_agent_context(1), ModelRequestTarget("fake", "scripted"), first.messages),
+            RecordedModelRequest(_agent_context(2), ModelRequestTarget("fake", "scripted"), second.messages),
+        )
+        inspection = build_trajectory_inspection("s1", events, requests=requests)
+        self.assertEqual(inspection.turns[1].prefix_preserved_ratio, 1.0)
+        self.assertFalse(inspection.turns[1].prefix_changed)
+        self.assertNotIn("[Evaluation feedback",
+                         "".join(message.content for message in second.messages))
+
+    async def test_tail_inline_decoration_is_not_counted_as_trim(self):
+        system, user = Message("system", "sys"), Message("user", "task")
+        a0 = Message("assistant", "", tool_calls=(ToolCall("c0", "read", {"path": "f0"}),))
+        t0 = Message("tool", "body0", tool_call_id="c0", tool_name="read")
+        a1 = Message("assistant", "", tool_calls=(ToolCall("c1", "read", {"path": "f1"}),))
+        t1 = Message("tool", "body1", tool_call_id="c1", tool_name="read")
+        events = self._events([
+            (None, system), ("r1:turn:1", user), ("r1:turn:1", a0),
+            ("r1:turn:1", t0), ("r1:turn:2", a1), ("r1:turn:2", t1),
+        ])
+        feedback = BudgetFeedback(10, 100, clock=lambda: 0.0, placement="tail_inline")
+        history1 = (system, user)
+        history2 = (system, user, a0, t0)
+        history3 = (system, user, a0, t0, a1, t1)
+        texts = []
+        for number, history in ((1, history1), (2, history2), (3, history3)):
+            result = await feedback.prepare(_agent_context(number), ContextPlan(history, len(history)))
+            texts.append(result.messages)
+        requests = tuple(
+            RecordedModelRequest(_agent_context(number), ModelRequestTarget("fake", "scripted"), messages)
+            for number, messages in enumerate(texts, start=1)
+        )
+        inspection = build_trajectory_inspection("s1", events, requests=requests)
+        self.assertEqual(inspection.turns[1].omitted_history_count, 0)
+        self.assertEqual(inspection.turns[1].injected_messages_count, 1)
+        self.assertEqual(inspection.turns[1].prefix_change_reason, "dynamic_injection")
+        self.assertEqual(inspection.turns[2].omitted_history_count, 0)
+        self.assertTrue(inspection.turns[2].prefix_changed)
+        self.assertEqual(inspection.turns[2].prefix_change_reason, "dynamic_injection")
 
 
 class EditingTests(unittest.IsolatedAsyncioTestCase):

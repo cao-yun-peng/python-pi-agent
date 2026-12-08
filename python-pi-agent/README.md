@@ -7,7 +7,7 @@
 | 版本 | `0.8.0`，0.x 期间稳定入口为 `pi_agent_py.api` |
 | 环境 | Python 3.11 / 3.12 / 3.13，Windows 与 Linux |
 | 验证 | 896 个离线测试（79 个集成用例默认跳过）、Ruff、strict mypy；默认不联网、不产生 API 费用 |
-| 材料 | 61 章教程 · 63 个离线示例 · 62 个 ADR |
+| 材料 | 62 章教程 · 64 个离线示例 · 63 个 ADR |
 
 ## 30 秒跑通
 
@@ -68,7 +68,7 @@ live    run_settled
 | A. 最小核心 | 一次 run 如何消费流、提交消息、进入 settled | 01–03、14 |
 | B. 状态与恢复 | durable event log、replay、控制面、压缩与恢复 | 04–13、15–19 |
 | C. 组装与扩展 | 配置、Catalog、Builder、插件、Middleware、工具与沙箱 | 20–34、39–44、55–57 |
-| D. 专题（可选） | MCP、分布式执行、SWE-bench 评测、离线轨迹检视与运维 | 35–38、45–54、58–59、61 |
+| D. 专题（可选） | MCP、分布式执行、SWE-bench 评测、离线轨迹检视、受控消融与运维 | 35–38、45–54、58–59、61–62 |
 
 逐章链接见文末[附录](#附录逐章索引)。想直接读代码，可以从[架构文档的五个入口](docs/architecture.md#读代码的五个入口)开始。
 
@@ -248,6 +248,8 @@ workspace 文件端口和 `read` 工具见[第 39 章](tutorials/39-workspace-re
 
 正式评测已提供 `run --policy ... --resume`、串行 `batch`、`batch --resume` 和离线 `summarize`。策略示例为仓库顶层 evaluation-policy.json.example；每批次共享限流，复用已有重试，恢复会话与补丁时不增加预算。每题先 gold control 再独立评分，失败和空补丁仍在分母中；任务容器默认只保留 base commit 的 Git 对象。先运行[离线批次示例 48](examples/48_serial_evaluation.py)，再阅读[第 46 章](tutorials/46-serial-evaluation.md)。
 
+受控消融用固定变体（`g0`–`g4`）一次只改一个请求投影杠杆，并把变体写入 case/batch identity 以阻止跨臂续跑；自动压缩的摘要请求复用同一录制 Provider 与限流器，按 `purpose="compaction"` 落盘并计入 token 与已用请求。离线 `compare` 只读各臂 `batch.json`/`state.json`，校验题目集合与除变体外的 identity 后输出固定分母 resolved、harness-valid 诊断分母、gained/lost、category 转移与逐题矩阵。见[第 62 章](tutorials/62-controlled-ablation.md)、[ADR 0063](docs/adr/0063-controlled-ablation-and-arm-comparison.md) 与[离线示例 64](examples/64_ablation_compare.py)。
+
 ## 附录：逐章索引
 
 **A. 最小核心**：[01 最小循环](tutorials/01-minimal-agent-loop.md) · [02 DeepSeek Provider](tutorials/02-deepseek-provider.md) · [03 工具调用](tutorials/03-tool-calling.md) · [14 审批与执行 Gate](tutorials/14-tool-execution-security.md)
@@ -256,4 +258,4 @@ workspace 文件端口和 `read` 工具见[第 39 章](tutorials/39-workspace-re
 
 **C. 组装与扩展**：[20 进程沙箱](tutorials/20-workspace-process-sandbox.md) · [21 Provider 配置](tutorials/21-provider-configuration.md) · [22 GLM](tutorials/22-glm-standard-api.md) · [23 TiMi Responses](tutorials/23-timicc-responses-api.md) · [24 Retry/Backoff/Router](tutorials/24-provider-resilience.md) · [25 AgentRuntime 与生命周期](tutorials/25-application-runtime-assembly.md) · [26 Bash 契约](tutorials/26-bash-tool-contract.md) · [27 Docker Bash](tutorials/27-docker-bash-executor.md) · [28 配置化 Bash Runtime](tutorials/28-configured-bash-runtime.md) · [29 运行观察](tutorials/29-run-observation.md) · [30 SessionSpec](tutorials/30-session-spec.md) · [31 注册外部 Provider](tutorials/31-registered-provider-settings.md) · [32 配置驱动 capability](tutorials/32-configured-capabilities.md) · [33 类型化工具](tutorials/33-tool-decorator.md) · [34 Middleware](tutorials/34-middleware.md) · [39 workspace read](tutorials/39-workspace-read.md) · [40 文件工具](tutorials/40-workspace-file-tools.md) · [41 契约归属](tutorials/41-contract-ownership-and-dependencies.md) · [42 请求记录](tutorials/42-recorded-model-requests.md) · [43 系统提示词](tutorials/43-static-system-prompts.md) · [44 压缩提示词](tutorials/44-structured-compaction-prompts.md) · [55 并发工具波次](tutorials/55-concurrent-tool-waves.md) · [56 受限子会话](tutorials/56-restricted-subagents.md) · [57 千问 Provider](tutorials/57-qianwen-provider.md) · [60 Agent CLI](tutorials/60-agent-cli.md)
 
-**D. 专题**：[35 通用工具接缝](tutorials/35-generic-tool-adapter-seams.md) · [36 MCP Fake 切片](tutorials/36-mcp-fake-tools.md) · [37 MCP 传输](tutorials/37-mcp-sdk-transports.md) · [38 MCP YAML](tutorials/38-mcp-configured-capability.md) · [45 SWE-bench 评测](tutorials/45-swebench-evaluation.md) · [46 串行评测](tutorials/46-serial-evaluation.md) · [47 执行日志契约](tutorials/47-execution-journal-contracts.md) · [48 共享会话 codec](tutorials/48-shared-session-codec.md) · [49 PostgreSQL 会话存储](tutorials/49-postgres-session-store.md) · [50 PostgreSQL 执行存储](tutorials/50-postgres-execution-storage.md) · [51 Redis 租约与心跳](tutorials/51-redis-leases-heartbeat.md) · [52 分布式 Runtime 恢复](tutorials/52-distributed-runtime-resume.md) · [53 恢复 Worker](tutorials/53-session-recovery-workers.md) · [54 开发环境与 benchmark](tutorials/54-distributed-dev-benchmark.md) · [58 评测超时恢复](tutorials/58-evaluation-timeout-recovery.md) · [59 SWE-bench 运维](tutorials/59-swebench-operations.md) · [61 离线轨迹检视](tutorials/61-trajectory-inspection.md)
+**D. 专题**：[35 通用工具接缝](tutorials/35-generic-tool-adapter-seams.md) · [36 MCP Fake 切片](tutorials/36-mcp-fake-tools.md) · [37 MCP 传输](tutorials/37-mcp-sdk-transports.md) · [38 MCP YAML](tutorials/38-mcp-configured-capability.md) · [45 SWE-bench 评测](tutorials/45-swebench-evaluation.md) · [46 串行评测](tutorials/46-serial-evaluation.md) · [47 执行日志契约](tutorials/47-execution-journal-contracts.md) · [48 共享会话 codec](tutorials/48-shared-session-codec.md) · [49 PostgreSQL 会话存储](tutorials/49-postgres-session-store.md) · [50 PostgreSQL 执行存储](tutorials/50-postgres-execution-storage.md) · [51 Redis 租约与心跳](tutorials/51-redis-leases-heartbeat.md) · [52 分布式 Runtime 恢复](tutorials/52-distributed-runtime-resume.md) · [53 恢复 Worker](tutorials/53-session-recovery-workers.md) · [54 开发环境与 benchmark](tutorials/54-distributed-dev-benchmark.md) · [58 评测超时恢复](tutorials/58-evaluation-timeout-recovery.md) · [59 SWE-bench 运维](tutorials/59-swebench-operations.md) · [61 离线轨迹检视](tutorials/61-trajectory-inspection.md) · [62 受控消融与臂对比](tutorials/62-controlled-ablation.md)

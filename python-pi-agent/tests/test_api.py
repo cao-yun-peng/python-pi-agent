@@ -77,7 +77,7 @@ _STABLE_EXPORTS = frozenset(
     PostgresSessionStore PostgresPool PostgresSettings
     JSONObject JSONValue load_app_config LoadedAppConfig Message minimal_profile
     ModelCompactionStrategy ModelProtocolError ModelProvider ModelStreamEvent
-    NextTurnContext NextTurnHook PendingControl PluginAPI PluginError PluginFactory
+    NextTurnContext NextTurnHook ObservationMaskingContextStrategy PendingControl PluginAPI PluginError PluginFactory
     ProviderAuthenticationError ProviderCatalog ProviderError ProviderRateLimitError
     ProviderRequestContext ProviderRequestHook ProviderResilienceSettings ProviderState
     ProviderTimeoutError ProviderTransportError QueuedControl RedactingEventSink

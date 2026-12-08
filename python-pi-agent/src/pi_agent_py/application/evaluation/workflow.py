@@ -309,27 +309,53 @@ class AssertionVerifier:
         return ToolOutput(content, record, is_error=not valid)
 
 
+BudgetPlacement = Literal["after_system", "tail_inline", "late_only_tail"]
+
+_LATE_TAIL_REQUESTS = 6
+_LATE_TAIL_SECONDS = 180.0
+
+
 class BudgetFeedback:
-    """Request-only system feedback; final inputs are persisted by RecordingModelProvider."""
+    """Request-only feedback; final inputs are persisted by RecordingModelProvider.
+
+    ``after_system`` inserts a dedicated system reminder at messages[1] and is
+    the legacy behaviour. ``tail_inline`` appends the reminder to the last
+    message copy every request. ``late_only_tail`` injects nothing during normal
+    exploration and appends the reminder only when finalizing. Tail placements
+    never synthesize a mid-conversation system message: the role sequence stays
+    provider-valid and thinking-mode tool continuations remain intact.
+    """
 
     def __init__(self, max_requests: int, timeout_seconds: float, *,
                  clock: Callable[[], float] = time.monotonic, used_requests: int = 0,
-                 deadline: float | None = None, verifier: AssertionVerifier | None = None) -> None:
+                 deadline: float | None = None, verifier: AssertionVerifier | None = None,
+                 placement: BudgetPlacement = 'after_system') -> None:
+        if placement not in ('after_system', 'tail_inline', 'late_only_tail'):
+            raise ValueError('unknown budget feedback placement')
         self._maximum, self._used, self._clock = max_requests, used_requests, clock
         self._deadline = deadline if deadline is not None else clock() + timeout_seconds
-        self._verifier = verifier
+        self._verifier, self._placement = verifier, placement
 
     async def prepare(self, context: ProviderRequestContext, plan: ContextPlan) -> ContextPlan:
         status: JSONValue = 'missing' if self._verifier is None else await self._verifier.progress()
         remaining = max(0, int(self._deadline - self._clock()))
         after = max(0, self._maximum - context.request_number)
+        verified = isinstance(status, dict) and status.get('current_patch_verified') is True
+        if self._placement == 'late_only_tail' and not (
+            after <= _LATE_TAIL_REQUESTS or remaining <= _LATE_TAIL_SECONDS or verified
+        ):
+            return plan
         record = {'requests_used_before_this': self._used + context.request_number - 1,
                   'requests_remaining_after_this': after, 'seconds_remaining_at_preparation': remaining,
                   'verification_status': status}
         instruction = 'Batch independent reads in one bash call. Use read/edit for source changes. Run verify with meaningful assertions before finishing; existing tests alone may miss the reported defect.'
-        if after <= 4 or remaining <= 150:
+        if after <= 4 or remaining <= 150 or self._placement == 'late_only_tail':
             instruction = 'FINALIZATION: reserve remaining requests for verify and a final answer. Stop exploration and Git history searches. Do not discard a working patch as cleanup. ' + instruction
-        reminder = Message('system', '[Evaluation feedback at request preparation; wall time includes rate-limit waits]\n' + json.dumps(record) + '\n' + instruction)
+        reminder_content = '[Evaluation feedback at request preparation; wall time includes rate-limit waits]\n' + json.dumps(record) + '\n' + instruction
         messages = plan.messages
+        if self._placement != 'after_system' and messages and messages[-1].role in ('user', 'tool'):
+            decorated = replace(messages[-1], content=messages[-1].content + '\n\n' + reminder_content)
+            return replace(plan, messages=messages[:-1] + (decorated,))
+        reminder = Message('system', reminder_content)
         offset = 1 if messages and messages[0].role == 'system' else 0
         return replace(plan, messages=messages[:offset] + (reminder,) + messages[offset:])

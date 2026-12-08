@@ -36,6 +36,7 @@ from .application.configuration import (
     load_app_config,
     parse_app_config,
 )
+from .context.observation_masking import ObservationMaskingContextStrategy
 from .context.strategies import FullHistoryContextStrategy, TokenBudgetContextStrategy
 from .domain import (
     ModelRequestTarget, RecordedModelRequest,
@@ -397,6 +398,7 @@ __all__ = [
     "ModelStreamEvent",
     "NextTurnContext",
     "NextTurnHook",
+    "ObservationMaskingContextStrategy",
     "OverflowPolicy",
     "PendingControl",
     "parse_app_config",

@@ -31,6 +31,7 @@ PrefixChangeReason: TypeAlias = Literal[
     "initial",
     "compaction",
     "context_window_trim",
+    "observation_masking",
     "dynamic_injection",
     "history_mutation",
 ]
@@ -211,8 +212,10 @@ class InspectedTurn:
     recorded_request: RecordedModelRequest | None = field(default=None, repr=False)
     omitted_history_count: int = 0
     injected_messages_count: int = 0
+    folded_message_count: int = 0
     injected_request_indices: tuple[int, ...] = ()
     omitted_canonical_indices: tuple[int, ...] = ()
+    folded_request_indices: tuple[int, ...] = ()
     compaction_before_turn: SessionCompaction | None = None
     shared_prefix_messages: int = 0
     prefix_divergence_index: int | None = None
@@ -264,8 +267,10 @@ class InspectedTurn:
             "recorded_request": request_data,
             "omitted_history_count": self.omitted_history_count,
             "injected_messages_count": self.injected_messages_count,
+            "folded_message_count": self.folded_message_count,
             "injected_request_indices": list(self.injected_request_indices),
             "omitted_canonical_indices": list(self.omitted_canonical_indices),
+            "folded_request_indices": list(self.folded_request_indices),
             "compaction_before_turn": compaction_data,
             "shared_prefix_messages": self.shared_prefix_messages,
             "prefix_divergence_index": self.prefix_divergence_index,
@@ -947,15 +952,25 @@ def _freeze_json_key(value: JSONValue) -> object:
     return value
 
 
+def _is_folded_observation(original: Message, candidate: Message) -> bool:
+    """Detect in-place folding of a tool observation into an elided placeholder."""
+    return (
+        original.role == "tool"
+        and _message_key_without_content(original) == _message_key_without_content(candidate)
+        and candidate.content != original.content
+        and candidate.content.startswith("[elided observation]")
+    )
+
+
 def _align_message_subsequence(
     canonical: Sequence[Message],
     request_messages: Sequence[Message],
-) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """Return omitted canonical indices and injected request indices via ordered LCS."""
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
+    """Return omitted canonical indices, injected request indices, and folded request indices."""
     c_keys = [_message_key(m) for m in canonical]
     r_keys = [_message_key(m) for m in request_messages]
     if c_keys == r_keys:
-        return (), ()
+        return (), (), ()
 
     n, m = len(c_keys), len(r_keys)
     dp = [[0] * (m + 1) for _ in range(n + 1)]
@@ -971,23 +986,83 @@ def _align_message_subsequence(
                 b = row[j + 1]
                 row[j] = a if a >= b else b
 
-    matched_c: set[int] = set()
-    matched_r: set[int] = set()
+    anchors: list[tuple[int, int]] = [(-1, -1)]
     i, j = 0, 0
     while i < n and j < m:
         if c_keys[i] == r_keys[j]:
-            matched_c.add(i)
-            matched_r.add(j)
+            anchors.append((i, j))
             i += 1
             j += 1
         elif dp[i + 1][j] >= dp[i][j + 1]:
             i += 1
         else:
             j += 1
+    anchors.append((n, m))
 
-    omitted_canonical = tuple(idx for idx in range(n) if idx not in matched_c)
-    injected_request = tuple(idx for idx in range(m) if idx not in matched_r)
-    return omitted_canonical, injected_request
+    omitted_canonical: list[int] = []
+    injected_request: list[int] = []
+    folded_request: list[int] = []
+    for (c_prev, r_prev), (c_next, r_next) in zip(anchors, anchors[1:], strict=False):
+        r_cursor = r_prev + 1
+        for c_idx in range(c_prev + 1, c_next):
+            matched_r: int | None = None
+            for r_idx in range(r_cursor, r_next):
+                if _is_folded_observation(canonical[c_idx], request_messages[r_idx]):
+                    matched_r = r_idx
+                    break
+            if matched_r is not None:
+                injected_request.extend(range(r_cursor, matched_r))
+                folded_request.append(matched_r)
+                r_cursor = matched_r + 1
+            else:
+                omitted_canonical.append(c_idx)
+        injected_request.extend(range(r_cursor, r_next))
+
+    return tuple(omitted_canonical), tuple(injected_request), tuple(folded_request)
+
+
+def _message_key_without_content(message: Message) -> tuple[object, ...]:
+    calls_key = tuple(
+        (call.id, call.name, _freeze_json_key(call.arguments))
+        for call in message.tool_calls
+    )
+    return (
+        message.role,
+        message.thinking,
+        calls_key,
+        message.tool_call_id,
+        message.tool_name,
+        message.is_error,
+    )
+
+
+def _is_tail_decoration(
+    canonical: Sequence[Message],
+    request: Sequence[Message],
+    omitted_canonical: tuple[int, ...],
+    injected_request: tuple[int, ...],
+) -> bool:
+    """Detect an in-place suffix appended to the final user/tool message.
+
+    Budget reminders are folded into the last message instead of inserting a
+    new system turn. Such a projection differs from canonical only at the last
+    index (excluding any earlier folded observations), with the canonical
+    content as a strict prefix, so it is decoration, not history trimming.
+    """
+    if not canonical or not request:
+        return False
+    last_c = len(canonical) - 1
+    last_r = len(request) - 1
+    if omitted_canonical != (last_c,) or injected_request != (last_r,):
+        return False
+    original, decorated = canonical[last_c], request[last_r]
+    if original.role not in {"user", "tool"}:
+        return False
+    if _message_key_without_content(original) != _message_key_without_content(decorated):
+        return False
+    return len(decorated.content) > len(original.content) and decorated.content.startswith(
+        original.content
+    )
 
 
 def _normalize_tool_path(raw_path: object) -> str | None:
@@ -1174,6 +1249,7 @@ def _analyze_turns(
 ) -> tuple[tuple[InspectedTurn, ...], TrajectoryDiagnostics]:
     prev_request_messages: tuple[Message, ...] | None = None
     prev_injected_set: frozenset[int] = frozenset()
+    prev_folded_set: frozenset[int] = frozenset()
     prev_omitted_count = 0
     latest_trim_turn_index = 0
 
@@ -1221,14 +1297,19 @@ def _analyze_turns(
         )
 
         if recorded_req is not None:
-            omitted_c, injected_r = _align_message_subsequence(
+            omitted_c, injected_r, folded_r = _align_message_subsequence(
                 raw.canonical_messages,
                 recorded_req.messages,
             )
+            tail_decorated = _is_tail_decoration(
+                raw.canonical_messages, recorded_req.messages, omitted_c, injected_r
+            )
             obs_omitted = observer.omitted_by_turn.get(turn_key, 0) if turn_key is not None else 0
-            omitted_count = max(len(omitted_c), obs_omitted)
+            omitted_count = 0 if tail_decorated else max(len(omitted_c), obs_omitted)
             injected_count = len(injected_r)
+            folded_count = len(folded_r)
             injected_set = frozenset(injected_r)
+            folded_set = frozenset(folded_r)
             curr_msgs = recorded_req.messages
 
             if prev_request_messages is None:
@@ -1256,6 +1337,13 @@ def _analyze_turns(
                         prefix_reason = "compaction"
                     elif (shared < len(curr_msgs) and shared in injected_set) or (shared in prev_injected_set):
                         prefix_reason = "dynamic_injection"
+                    elif (
+                        shared < len(curr_msgs)
+                        and (shared in folded_set or shared in prev_folded_set)
+                        and _message_key_without_content(prev_request_messages[shared])
+                        == _message_key_without_content(curr_msgs[shared])
+                    ):
+                        prefix_reason = "observation_masking"
                     elif omitted_count > prev_omitted_count or (
                         omitted_count > 0 and any(c_idx <= shared for c_idx in omitted_c)
                     ):
@@ -1265,11 +1353,15 @@ def _analyze_turns(
 
             prev_request_messages = curr_msgs
             prev_injected_set = injected_set
+            prev_folded_set = folded_set
         else:
             omitted_c = ()
             injected_r = ()
+            folded_r = ()
+            tail_decorated = False
             omitted_count = observer.omitted_by_turn.get(turn_key, 0) if turn_key is not None else 0
             injected_count = 0
+            folded_count = 0
             shared_prefix = 0
             divergence_idx = None
             preserved_ratio = 1.0
@@ -1283,7 +1375,9 @@ def _analyze_turns(
                 prefix_changed = False
                 prefix_reason = "initial" if turn_index == 1 else "none"
 
-        if raw.compaction_before_turn is not None or omitted_count > prev_omitted_count:
+        if raw.compaction_before_turn is not None or (
+            not tail_decorated and omitted_count > prev_omitted_count
+        ):
             latest_trim_turn_index = turn_index
         prev_omitted_count = omitted_count
 
@@ -1490,8 +1584,10 @@ def _analyze_turns(
                 recorded_request=out_request,
                 omitted_history_count=omitted_count,
                 injected_messages_count=injected_count,
+                folded_message_count=folded_count,
                 injected_request_indices=injected_r,
                 omitted_canonical_indices=omitted_c,
+                folded_request_indices=folded_r,
                 compaction_before_turn=out_compaction,
                 shared_prefix_messages=shared_prefix,
                 prefix_divergence_index=divergence_idx,

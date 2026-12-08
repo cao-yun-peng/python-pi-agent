@@ -10,8 +10,9 @@ import tarfile
 import unittest
 from unittest.mock import patch
 
-from pi_agent_py.domain import Finish, Message, ProviderRequestContext, TokenUsage
+from pi_agent_py.domain import Finish, Message, ModelRequestTarget, ProviderRequestContext, TokenUsage
 from pi_agent_py.testing import FakeProvider
+from pi_agent_py.application.evaluation.compare import compare_batches
 
 
 def recipe_module(filename='run.py'):
@@ -48,6 +49,20 @@ class RecipeAccountingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(raw.requests),1)
             self.assertEqual(meter.totals()['physical_calls_started'],1)
 
+    async def test_publish_uses_selected_batch_size(self):
+        module=recipe_module()
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory)
+            module.HERE=folder
+            meter=module.Meter(FakeProvider([]),path=folder)
+            state={'rows': {f'i{index}': {'finished': True, 'resolved': index == 1}
+                            for index in range(1,8)}}
+            module.publish(state,meter)
+            summary=json.loads((folder/'summary.json').read_text(encoding='utf-8'))
+            self.assertEqual(summary['selected_instances'],7)
+            self.assertEqual(summary['fixed_denominator'],7)
+            self.assertEqual(summary['status'],'finished')
+
     async def test_missing_usage_reservation_is_not_forgotten(self):
         module=recipe_module()
 
@@ -76,6 +91,46 @@ class RecipeAccountingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RecipeFreezeTests(unittest.TestCase):
+    def test_arm_source_and_batch_manifest_are_paired_without_experiment_metadata(self):
+        module=recipe_module()
+        selected={'case_cost_guard_cny':6.0,'formal_cost_guard_cny':40.0,
+            'overall_user_budget_cny':50.0,'prior_calibration_accounted_cny':2.0,
+            'pricing':{'input_cny_per_million':2,'output_cny_per_million':8,
+                       'cache_discount_applied':False}}
+        first=module.paired_source({'dataset':'synthetic','experiment':'g1-run',
+            'selection_sha256':'one'},selected,'snapshot','tasks')
+        second=module.paired_source({'dataset':'synthetic','experiment':'g4-run',
+            'selection_sha256':'two'},selected,'snapshot','tasks')
+        self.assertEqual(first,second)
+        task=module.CodingTask('sample__task-1','sample/task','a'*40,'problem','image:latest')
+        target=ModelRequestTarget('fake','model')
+        policy=module.EvaluationPolicy()
+        g1=module.make_batch_manifest([task],target,policy,first,'commit','grader',
+            module.EvaluationVariant.g1_cache_friendly(),{})
+        g4=module.make_batch_manifest([task],target,policy,second,'commit','grader',
+            module.EvaluationVariant.g4_observation_masking(),{})
+        self.assertEqual(g1['instance_ids'],['sample__task-1'])
+        left=dict(g1['identity'])
+        left.pop('variant')
+        right=dict(g4['identity'])
+        right.pop('variant')
+        self.assertEqual(left,right)
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            arms=[]
+            for label,manifest in (('g1',g1),('g4',g4)):
+                arm=root/label
+                arm.mkdir()
+                module.write_record(arm/'batch.json',manifest)
+                module.write_record(arm/'state.json',{'rows': {'sample__task-1': {
+                    'instance_id':'sample__task-1','execution_status':'completed',
+                    'grade_status':'graded','resolved':True}}})
+                arms.append((label,arm))
+            report=compare_batches(arms)
+            self.assertEqual(report['task_count'],1)
+            self.assertEqual(report['arms']['g1']['variant_name'],'g1_cache_friendly')
+            self.assertEqual(report['arms']['g4']['variant_name'],'g4_observation_masking')
+
     def test_diagnostics_do_not_treat_source_line_502_as_http_failure(self):
         module=recipe_module('diagnose_preflight.py')
         self.assertEqual(module.observed_categories('requests/sessions.py:502\nfile test_requests.py, line 502'),[])
@@ -93,8 +148,8 @@ class RecipeFreezeTests(unittest.TestCase):
             module.select_rows(rows,['sample__task-1'],'a'*40)
         self.assertEqual(module.select_rows(rows,['sample__task-1'],'b'*40),list(rows))
 
-    def fixture(self,folder):
-        ids=[f'sample__task-{n}' for n in range(1,11)]
+    def fixture(self,folder,count=10):
+        ids=[f'sample__task-{n}' for n in range(1,count+1)]
         rows=[{'instance_id':i,'repo':'sample/task','base_commit':'a'*40,
                'problem_statement':'Synthetic UTF-8 问题','image':'swebench/fake:latest',
                'patch':'reference-not-for-model','test_patch':'hidden-not-for-model'} for i in ids]
@@ -104,7 +159,7 @@ class RecipeFreezeTests(unittest.TestCase):
         paths['instances.json'].write_text(json.dumps(ids),encoding='utf-8')
         paths['policy.json'].write_text('{}',encoding='utf-8')
         paths['provider.yaml'].write_text('version: 1\nprovider:\n  name: qianwen\n  model: synthetic\n  max_tokens: 16000\n  api_key_env: TEST_KEY\n',encoding='utf-8')
-        return argparse.Namespace(output=folder/'.tmp/evaluation/experiments/check-001',
+        return argparse.Namespace(output=folder/f'.tmp/evaluation/experiments/check-{count:03d}',
             tasks=paths['tasks.json'],grader_data=paths['grader.json'],instances=paths['instances.json'],
             policy=paths['policy.json'],config=paths['provider.yaml'],code_commit='HEAD',case_limit=4,
             formal_limit=40,overall_limit=50,prior_accounted=2,input_price=2,output_price=8,pricing_date='2026-11-24')
@@ -121,12 +176,13 @@ class RecipeFreezeTests(unittest.TestCase):
                 info=tarfile.TarInfo('python-pi-agent/src/pi_agent_py/__init__.py')
                 info.size=len(body)
                 archive.addfile(info,io.BytesIO(body))
-            with patch.object(module.subprocess,'check_output',side_effect=['a'*40+'\n',buffer.getvalue()]) as git:
+            with patch.object(module.subprocess,'check_output',side_effect=['a'*40+'\n','',buffer.getvalue()]) as git, \
+                 patch.object(module.subprocess,'run',return_value=module.subprocess.CompletedProcess([],0)):
                 output=module.freeze(args)
-                self.assertEqual(git.call_count,2)
+                self.assertEqual(git.call_count,3)
                 with self.assertRaisesRegex(ValueError,'already exists'):
                     module.freeze(args)
-                self.assertEqual(git.call_count,2)
+                self.assertEqual(git.call_count,3)
             model=json.loads((output/'data/tasks.json').read_text(encoding='utf-8'))
             gold=json.loads((output/'data/grader-data.json').read_text(encoding='utf-8'))
             self.assertNotIn('patch',model['tasks'][0])
@@ -136,6 +192,38 @@ class RecipeFreezeTests(unittest.TestCase):
             record=json.loads((output/'selection.json').read_text(encoding='utf-8'))
             self.assertEqual(record['tasks_sha256'],module.digest(output/'data/tasks.json'))
             self.assertEqual(record['prior_calibration_accounted_cny'],2)
+            self.assertEqual(record['fixed_denominator'],10)
+
+    def test_freeze_accepts_arbitrary_nonempty_unique_selection_sizes(self):
+        module=recipe_module('freeze.py')
+        for count in (7,24):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as directory:
+                folder=Path(directory)
+                module.ROOT=folder
+                args=self.fixture(folder,count)
+                buffer=io.BytesIO()
+                with tarfile.open(fileobj=buffer,mode='w') as archive:
+                    body=b'"""Synthetic committed source."""\n'
+                    info=tarfile.TarInfo('python-pi-agent/src/pi_agent_py/__init__.py')
+                    info.size=len(body)
+                    archive.addfile(info,io.BytesIO(body))
+                with patch.object(module.subprocess,'check_output',side_effect=['a'*40+'\n','',buffer.getvalue()]), \
+                     patch.object(module.subprocess,'run',return_value=module.subprocess.CompletedProcess([],0)):
+                    output=module.freeze(args)
+                selection=json.loads((output/'selection.json').read_text(encoding='utf-8'))
+                self.assertEqual(selection['fixed_denominator'],count)
+                self.assertEqual(len(selection['selected']),count)
+
+    def test_freeze_rejects_uncommitted_runtime_source(self):
+        module=recipe_module('freeze.py')
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory)
+            module.ROOT=folder
+            args=self.fixture(folder)
+            with patch.object(module.subprocess,'check_output',side_effect=['a'*40+'\n',' M python-pi-agent/src/example.py\n']):
+                with self.assertRaisesRegex(ValueError,'commit runtime source changes'):
+                    module.freeze(args)
+            self.assertFalse(args.output.exists())
 
     def test_invalid_price_and_mismatched_grader_are_rejected_before_source_export(self):
         module=recipe_module('freeze.py')

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 新增受控消融与离线臂对比：`EvaluationVariant` 提供 g0–g4 五个请求投影预设（尾部反馈、窗口预算、自动压缩、观测遮蔽），条件写入 case/batch identity 并拒绝跨变体续跑；自动压缩摘要请求复用同一录制 Provider/限流器，以 `purpose="compaction"` 落盘并经 `CompactionBilling` 计入 token 与已用请求。新增确定性失败分类与 attribution、harness-valid 诊断分母，以及只读 `compare` 子命令（题目集合与除变体外的 identity 校验、固定分母、gained/lost、category 转移、逐题矩阵）。未修改 domain/ports/runtime；新增教程 62、示例 64、ADR 0063 与对应离线测试。
+
 - 修复 CLI 四处边界：打开含 durable follow-up 的会话时先处理恢复队列并支持取消，再接收新输入；审批完整展示有界标量参数，未知/复合/超预算参数默认拒绝；会话写入失败停止聊天并返回非零；流式渲染按模型轮次隔离，避免工具调用前说明文字导致最终答案重复。新增恢复、取消、故障注入与审批/渲染回归。EventSubscription.aclose 可显式保留有界积压供关闭后排空，默认仍丢弃。
 
 - 新增可安装的文本 Agent CLI 参考应用（`pi-agent-py` / `python -m pi_agent_py.cli`）：`check` 只做脱敏配置检查，`chat` 流式对话并展示工具状态，`run` 只输出完整最终答案。每个 Session 使用独立 JSONL 文件与 sidecar 占用锁；支持 `--session` 重开、显式 `--data-dir`、assistant/coding Profile 与 SIGINT/EOF/审批取消。新增 `ConsoleApprovalPolicy` 提供进程内即时审批（不持久化、不跨进程复用），`run` 默认拒绝且不会等待隐藏输入；新增有界事件丢失提示、`FakeTool`、59 项 CLI 离线测试、示例 62、教程 60、ADR 0061，并扩展 Ruff/strict mypy 覆盖。未修改核心 loop、durable schema 或 Pi submodule；durable 审批仍需按开发文档第 12 节复用执行检查点与恢复 Worker。

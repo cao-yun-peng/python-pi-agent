@@ -17,6 +17,7 @@ from pathlib import Path
 from ...domain import ModelRequestTarget
 from ...ports import ModelProvider
 from ...storage.model_requests import FileModelRequestStore
+from .ablation import EvaluationVariant
 from .policy import EvaluationPolicy, SharedRequestLimiter
 from .runner import SYSTEM_PROMPT, run_task
 from .tasks import CodingTask, TaskEnvironment
@@ -83,11 +84,14 @@ async def run_case(
     target: ModelRequestTarget, output: Path, *, policy: EvaluationPolicy,
     source: dict[str, str], code_commit: str, resume: bool = False,
     limiter: SharedRequestLimiter | None = None, wall_clock: Callable[[], float] = time.time,
+    variant: EvaluationVariant | None = None,
 ) -> dict[str, object]:
     """Resume only verified checkpoints; never replenish time/request budgets."""
     identity = {"schema_version": 1, "task": asdict(task), "source": source,
                 "target": target_record(target), "policy": policy.record(), "code_commit": code_commit,
                 "history": "base-only", "prompt_sha256": hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()}
+    if variant is not None:
+        identity["variant"] = variant.record()
     if resume:
         if not (output / "case.json").is_file():
             raise ValueError("resume requires an existing case manifest")
@@ -143,7 +147,7 @@ async def run_case(
                 code_commit=code_commit, max_requests=remaining_requests, timeout_seconds=remaining_seconds,
                 policy=policy, limiter=shared, resume_from=previous,
                 expected_image_id=(str(last_report["image_id"]) if previous is not None else None),
-                environment_factory=environment_factory,
+                environment_factory=environment_factory, variant=variant,
             )
         finally:
             if (current / "report.json").exists():
@@ -157,7 +161,9 @@ async def run_case(
                 result["consumed_requests"] = used_requests + len(
                     await FileModelRequestStore(current / "requests").read_requests())
                 result["budget_remaining_seconds"] = max(0, deadline - wall_clock())
-                totals: dict[str, int] = {key: 0 for key in ("input_tokens", "output_tokens", "total_tokens")}
+                totals: dict[str, int] = {key: 0 for key in (
+                    "input_tokens", "output_tokens", "cached_input_tokens", "total_tokens",
+                )}
                 for segment in [*segments, current]:
                     usage = read_record(segment / "report.json").get("reported_usage", {})
                     if isinstance(usage, dict):

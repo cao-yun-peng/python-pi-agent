@@ -30,6 +30,7 @@ from ..builder import AgentRuntimeBuilder
 from ..profiles import coding_profile
 from .tasks import CodingTask, TaskEnvironment, RestorableTaskEnvironment
 from .policy import EvaluationPolicy, LimitedProvider, SharedRequestLimiter
+from .ablation import CompactionBilling, EvaluationVariant
 from .workflow import AssertionVerifier, BudgetFeedback, ContainerFileTool
 from .workspace import ManagedTaskEnvironment, TaskEnvironmentLostError, WorkspaceProvider
 from .d_trial import (
@@ -78,6 +79,7 @@ async def run_task(
     expected_image_id: str | None = None,
     environment_factory: Callable[[], TaskEnvironment] | None = None,
     d_trial: bool = False,
+    variant: EvaluationVariant | None = None,
 ) -> dict[str, object]:
     """Write evidence even on failure. Completion is NOT an official verdict.
 
@@ -112,6 +114,8 @@ async def run_task(
         "policy": policy.record() if policy else None,
         "resume_from": str(resume_from) if resume_from else None,
     }
+    if variant is not None:
+        report["variant"] = variant.record()
     started = time.monotonic()
     shared = limiter or SharedRequestLimiter(policy.min_request_interval_seconds if policy else 0)
     initial_wait = shared.waited_seconds
@@ -133,7 +137,8 @@ async def run_task(
                 timeout_seconds=policy.verification_timeout_seconds if policy else 60,
                 on_cleanup_failure=workspace.invalidate)
             feedback: ProviderRequestHook = BudgetFeedback(max_requests, timeout_seconds, deadline=started + timeout_seconds,
-                used_requests=max(0, policy.max_requests - max_requests) if policy else 0, verifier=verifier)
+                used_requests=max(0, policy.max_requests - max_requests) if policy else 0, verifier=verifier,
+                placement=variant.feedback_placement if variant is not None else 'after_system')
             if tree_budget is not None:
                 feedback = TreeBudgetFeedback(tree_budget, task.instance_id, started + timeout_seconds, verifier)
             effective_provider: ModelProvider = provider
@@ -177,15 +182,25 @@ async def run_task(
                 selected_tools = (*tools, delegate)
                 prompt_spec = SYSTEM_PROMPT.replace('Batch independent searches/reads in one bash command to conserve requests.',
                     'Issue independent read tool calls in one response when useful.') + PARENT_INSTRUCTION
-            runtime = await (
+            builder = (
                 AgentRuntimeBuilder().with_provider(recorder).with_profile(coding_profile())
                 .with_tools(selected_tools).with_execution_gate(gate).with_middleware(middleware)
                 .with_approval_policy(approval)
                 .with_system_prompt(prompt_spec).with_max_model_requests(max_requests)
                 .with_max_concurrent_tool_calls(4 if d_trial else 1)
                 .with_session_store(JsonlSessionStore(output / "session.jsonl"))
-                .with_event_sink(sink).build()
+                .with_event_sink(sink)
             )
+            if variant is not None:
+                builder.with_context_strategy(variant.context_strategy())
+                if variant.uses_compaction:
+                    # Summary calls reuse the same rate-limited, recorded provider.
+                    billing = CompactionBilling(recorder, sink)
+                    builder.with_compaction(
+                        policy=variant.compaction_policy(),
+                        strategy=variant.compaction_strategy(billing),
+                    )
+            runtime = await builder.build()
             async with runtime:
                 prompt = task.problem_statement if resume_from is None else (
                     "Continue the original task from the restored conversation and workspace. "
@@ -259,7 +274,7 @@ async def run_task(
             usage_events = [event.payload for event in sink.events if event.kind == "model_usage"]
             report["reported_usage"] = {
                 key: sum(value for event in usage_events if type(value := event.get(key)) is int)
-                for key in ("input_tokens", "output_tokens", "total_tokens")
+                for key in ("input_tokens", "output_tokens", "cached_input_tokens", "total_tokens")
             }
             (output / "trace.jsonl").write_text(
                 "".join(serialize_agent_event(event) + "\n" for event in sink.events), encoding="utf-8",

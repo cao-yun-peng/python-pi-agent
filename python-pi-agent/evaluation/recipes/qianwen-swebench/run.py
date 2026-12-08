@@ -18,7 +18,9 @@ import sys
 import time
 
 from pi_agent_py.application.configuration import load_app_config
+from pi_agent_py.application.inspection import load_case_trajectory_inspection
 from pi_agent_py.application.provider_catalog import default_provider_catalog
+from pi_agent_py.application.evaluation.ablation import EvaluationVariant
 from pi_agent_py.application.evaluation.batch import OfficialGrader, run_batch
 from pi_agent_py.application.evaluation.cases import digest, read_record, write_record
 from pi_agent_py.application.evaluation.docker import DockerTaskEnvironment, run_command
@@ -45,7 +47,7 @@ class FormalBudgetExceeded(AgentLoopLimitError):
 
 
 class Meter:
-    def __init__(self, provider, *, path=HERE, case_limit=4.0, global_limit=40.0, prior_accounted=0.0, input_price=2.0, output_price=8.0):
+    def __init__(self, provider, *, path=HERE, case_limit=6.0, global_limit=40.0, prior_accounted=0.0, input_price=2.0, output_price=8.0):
         self.provider, self.path = provider, path
         self.case_limit, self.global_limit = case_limit, global_limit
         self.prior_accounted, self.input_price, self.output_price = prior_accounted, input_price, output_price
@@ -122,12 +124,42 @@ class Meter:
                  formal_cost=self.totals()['budget_accounted_cny'])
 
 
+def paired_source(task_source, selected, snapshot_sha256, tasks_sha256):
+    source = dict(task_source)
+    source.pop('selection_sha256', None)
+    source.pop('experiment', None)
+    source.update(harness_dirty='false', runtime_source_snapshot_sha256=snapshot_sha256,
+        runtime_source_isolated='true', tasks_sha256=tasks_sha256,
+        case_cost_guard_cny=str(selected['case_cost_guard_cny']),
+        formal_cost_guard_cny=str(selected['formal_cost_guard_cny']),
+        overall_user_budget_cny=str(selected['overall_user_budget_cny']),
+        prior_calibration_accounted_cny=str(selected['prior_calibration_accounted_cny']),
+        input_cny_per_million=str(selected['pricing']['input_cny_per_million']),
+        output_cny_per_million=str(selected['pricing']['output_cny_per_million']),
+        cache_discount_applied=str(selected['pricing']['cache_discount_applied']).lower())
+    return source
+
+
+def make_batch_manifest(tasks, target, policy, source, code_commit, grader_sha256, variant, versions):
+    identity = {'tasks': [asdict(task) for task in tasks],
+        'target': {'provider': target.provider, 'model': target.model, 'parameters': dict(target.parameters)},
+        'policy': policy.record(), 'source': source, 'code_commit': code_commit,
+        'grading_data_sha256': grader_sha256, 'gold_preflight': True,
+        'history': 'base-only', 'runtime_versions': versions}
+    if variant is not None:
+        identity['variant'] = variant.record()
+    identity_hash = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    return {'schema_version': 1, 'identity_hash': identity_hash, 'identity': identity,
+        'instance_ids': [task.instance_id for task in tasks]}
+
+
 def publish(state, meter):
     rows = state['rows']
+    selected = len(rows)
     finished = sum(r.get('finished') is True for r in rows.values())
-    summary = {'status': 'finished' if finished == 10 else 'running', 'selected_instances': 10,
+    summary = {'status': 'finished' if selected and finished == selected else 'running', 'selected_instances': selected,
         'finished_instances': finished, 'resolved_instances': sum(r.get('resolved') is True for r in rows.values()),
-        'fixed_denominator': 10, 'rows': rows, 'formal_cost_accounting': meter.totals(),
+        'fixed_denominator': selected, 'rows': rows, 'formal_cost_accounting': meter.totals(),
         'prior_calibration_accounted_cny': meter.prior_accounted,
         'combined_budget_accounted_cny': round(meter.totals()['budget_accounted_cny'] + meter.prior_accounted, 6),
         'global_stop_reason': meter.stop_reason}
@@ -135,7 +167,7 @@ def publish(state, meter):
     write_record(HERE / 'summary.json', summary)
 
 
-async def main(resume_preparation=False):
+async def main(resume_preparation=False, retain_images=False):
     if not sys.flags.utf8_mode:
         raise ValueError('formal grader requires inherited PYTHONUTF8=1 on Windows')
     selected = read_record(HERE / 'selection.json')
@@ -159,7 +191,7 @@ async def main(resume_preparation=False):
         archive.mkdir(exist_ok=False)
         for name in ('experiment.json','state.json','summary.json'):
             (archive/name).write_bytes((HERE/name).read_bytes())
-        for name in ('cases','meter.json','STOP'):
+        for name in ('batch.json','cases','meter.json','STOP'):
             owned = HERE/name
             if owned.exists():
                 owned.resolve().relative_to(HERE.resolve())
@@ -186,6 +218,8 @@ async def main(resume_preparation=False):
     imported.relative_to((frozen_root/'python-pi-agent/src').resolve())
     worktree_status = subprocess.check_output(['git','status','--porcelain','--ignore-submodules=all'], text=True).strip()
     policy = EvaluationPolicy.parse(read_record(HERE / 'policy.json'))
+    variant_record = selected.get('variant')
+    variant = EvaluationVariant.from_record(variant_record) if variant_record is not None else None
     manifest = read_record(HERE / 'data/tasks.json')
     tasks = [CodingTask.from_row(r) for r in manifest['tasks']]
     catalog = default_provider_catalog()
@@ -208,12 +242,10 @@ async def main(resume_preparation=False):
         'unrelated_worktree_status':worktree_status,
         'code_commit': commit, 'initial_image_tags': sorted(initial_tags), 'initial_image_ids': sorted(initial_ids),
         'target': {'provider': target.provider, 'model': target.model, 'parameters': parameters}, 'policy': policy.record(),
+        'variant': variant.record() if variant is not None else None,
         'versions': {n: importlib.metadata.version(n) for n in ('swebench','datasets','docker','httpx','pi-agent-py')}})
-    source = dict(manifest['source'])
-    source.update(selection_sha256=digest(HERE / 'selection.json'), harness_dirty='false',
-                  runtime_source_snapshot_sha256=digest(HERE/'frozen-code.json'),
-                  runtime_source_isolated='true',
-                  experiment=HERE.name, tasks_sha256=digest(HERE/'data/tasks.json'))
+    source = paired_source(manifest['source'], selected, digest(HERE/'frozen-code.json'),
+                           digest(HERE/'data/tasks.json'))
     grader = OfficialGrader(HERE / 'data/grader-data.json', 'test')
     built = await catalog.build(loaded.provider_name, config)
     meter = Meter(built.provider, case_limit=selected['case_cost_guard_cny'],
@@ -223,6 +255,14 @@ async def main(resume_preparation=False):
                   output_price=selected['pricing']['output_cny_per_million'])
     state = {'rows': {t.instance_id: {'index': i+1, 'instance_id': t.instance_id, 'repo': t.repo,
         'execution_status': 'not_started', 'resolved': None, 'finished': False} for i,t in enumerate(tasks)}}
+    versions = {}
+    for name in ('pi-agent-py', 'datasets', 'swebench', 'docker'):
+        try:
+            versions[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            versions[name] = 'not-installed'
+    write_record(HERE / 'batch.json', make_batch_manifest(
+        tasks, target, policy, source, commit, grader.data_sha256, variant, versions))
     publish(state, meter)
     try:
         for index, task in enumerate(tasks, 1):
@@ -276,9 +316,16 @@ async def main(resume_preparation=False):
                             raise SandboxUnavailableError('task image changed after preparation')
                         return identity
                 batch = await run_batch([task],PinnedEnvironment,meter,target,grader,HERE/'cases'/f'{index:02d}',
-                    policy=policy,source=source,code_commit=commit,grading_data_sha256=grader.data_sha256)
+                    policy=policy,source=source,code_commit=commit,grading_data_sha256=grader.data_sha256,variant=variant)
                 detail = batch['rows'][task.instance_id]
                 row.update(detail)
+                case_path = detail.get('case_path')
+                if isinstance(case_path, str):
+                    try:
+                        loaded_inspection = await load_case_trajectory_inspection(case_path)
+                        row['trajectory_diagnostics'] = loaded_inspection.inspection.diagnostics.to_dict()
+                    except Exception as error:
+                        row['trajectory_inspection_error_type'] = type(error).__name__
                 row['finished'] = True
                 row['physical_cost_accounting'] = meter.totals(task.instance_id)
                 publish(state,meter)
@@ -295,7 +342,10 @@ async def main(resume_preparation=False):
                 publish(state,meter)
                 emit('case_preparation_failed',index=index,instance_id=task.instance_id,error_type=type(error).__name__)
             finally:
-                if owned_image is not None:
+                if owned_image is not None and retain_images:
+                    row['owned_image_cleanup'] = 'retained_for_paired_arms'
+                    publish(state,meter)
+                elif owned_image is not None:
                     # Remove only the exact tag and ID introduced by this case.
                     current = await run_command(('docker','image','inspect','--format','{{.Id}}',owned_image),30)
                     if current.code == 0 and current.stdout.strip() == image_id and image_id not in initial_ids:
@@ -303,7 +353,7 @@ async def main(resume_preparation=False):
                         row['owned_image_cleanup'] = 'removed' if cleaned.code == 0 else 'not_removed'
                         publish(state,meter)
         emit('formal_evaluation_finished',resolved=sum(r.get('resolved') is True for r in state['rows'].values()),
-             selected=10,**meter.totals())
+             selected=len(tasks),**meter.totals())
     finally:
         await built.provider.aclose()
         publish(state,meter)
@@ -337,9 +387,11 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--self-check',action='store_true')
     parser.add_argument('--resume-preparation',action='store_true')
+    parser.add_argument('--retain-images',action='store_true',
+        help='keep images imported during this arm so later paired arms can reuse them')
     args=parser.parse_args()
     try:
-        asyncio.run(self_check() if args.self_check else main(args.resume_preparation))
+        asyncio.run(self_check() if args.self_check else main(args.resume_preparation,args.retain_images))
     except BaseException as error:
         emit('runner_stopped',error_type=type(error).__name__)
         raise SystemExit(1) from None

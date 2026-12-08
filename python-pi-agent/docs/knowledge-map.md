@@ -173,3 +173,15 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 最小实现 | 完整实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|---|
 | 持久历史与单次请求投影分离、KV 前缀稳定性、遗忘重读 vs 修改后核验、不可信文本离线渲染安全 | `observability/events.py::deserialize_agent_event`、`storage` 只读 `list_session_ids`、`observability/inspection.py` 纯函数对齐与 `TrajectoryDiagnostics` | `application/inspection.py` 多拓扑只读加载（显式文件、CLI 会话、单段/多段 `segments/segment-*` 评测目录）、防 XSS 零外联 CSP 单文件 HTML 渲染、`pi-agent-py inspect` CLI 与 `pi_agent_py.api` 导出 | `test_trajectory_inspection`（乱序请求、重试、悬空取消请求、头/尾注入前缀保留率、编辑后重读 vs 裁剪后重读、脱敏指标不变性）；`test_application_inspection`（多段合并、`</script>` 防注入与 JSON 无损还原）；`test_cli_inspect` | [第 61 章](../tutorials/61-trajectory-inspection.md)、示例 63、ADR 0062；能从离线产物定位 KV Cache 击穿位置与原因，区分合法核验重读与裁剪遗忘重读，并证明不可信任务代码在 HTML 报告中无法触发脚本注入或外联请求 |
+
+## 观测遮蔽与前缀稳定（Slice 2A）
+
+| 理论 | 实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|
+| 工具历史增长与请求前缀缓存冲突；遮蔽旧观测而不删除规范历史 | `context/observation_masking.py::ObservationMaskingContextStrategy`：仅改写模型投影，保留最近轮次、按 `min_content_chars`/`stride` 遮蔽旧工具输出，规范会话不变 | `test_observation_masking` 覆盖边界参数、最近轮保护、前缀稳定性与 FakeProvider 端到端；`test_context_strategy` 回归 | 第 62 章、示例 64、ADR 0063；能说明为何投影可丢内容而 durable 历史不能丢，并用请求快照比较前缀保留率 |
+
+## 受控消融变体、公平计费与臂对比（ADR 0063）
+
+| 理论 | 实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|
+| 一次只改一个请求投影杠杆；实验身份与恢复隔离；摘要请求必须计入成本；失败归因与臂间可比性 | `application/evaluation/ablation.py`（五预设、严格 JSON、条件 identity、`CompactionBilling`）、`taxonomy.py` 固定优先级分类、`compare.py` 只读臂汇总与差值、`cli.py compare` | `test_evaluation_ablation`（预设经 run_task/run_case/run_batch、legacy identity 不变、跨变体续跑拒绝、摘要 150/15/165 token 与 `purpose="compaction"`）；`test_evaluation_compare`（分类优先级、gained/lost、category 转移、harness-valid 分母、identity/题目集合/篡改拒绝、CLI 打印与落盘一致）；`test_evaluation_workflow` 回归尾部反馈 | [第 62 章](../tutorials/62-controlled-ablation.md)、示例 64、ADR 0063；能解释 g0→g1 与 g2–g4→g1 的隔离假设，证明摘要调用不隐形免费，区分固定分母与 harness-valid 诊断分母，并在 identity 不一致时拒绝比较 |

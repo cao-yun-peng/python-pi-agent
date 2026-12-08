@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
@@ -18,11 +19,13 @@ from ...testing import FakeProvider
 from ..configuration import load_app_config
 from ..provider_catalog import default_provider_catalog
 from .docker import DockerTaskEnvironment
+from .ablation import EVALUATION_VARIANTS, resolve_variant
 from .runner import run_task
 from .tasks import CodingTask
 from .policy import EvaluationPolicy
-from .cases import read_record, digest, run_case, output_lock
+from .cases import read_record, digest, run_case, output_lock, write_record
 from .batch import OfficialGrader, run_batch, summarize
+from .compare import compare_batches
 
 
 DATASET = "SWE-bench/SWE-bench_Lite"
@@ -69,6 +72,7 @@ async def infer(args: argparse.Namespace) -> int:
     if args.timeout is not None:
         values["timeout_seconds"] = args.timeout
     policy = EvaluationPolicy.parse(values)
+    variant = resolve_variant(args.variant, args.variant_file)
     catalog = default_provider_catalog()
     loaded = load_app_config(args.config, env_path=args.env, provider_catalog=catalog)
     if loaded.spec.capabilities:
@@ -94,11 +98,12 @@ async def infer(args: argparse.Namespace) -> int:
             grader = OfficialGrader(args.grader_data, source.get("split", "dev"))
             report = await run_batch(tasks, DockerTaskEnvironment, built.provider, target, grader, args.output,
                 policy=policy, source=source, code_commit=commit, grading_data_sha256=grader.data_sha256,
-                resume=args.resume)
+                resume=args.resume, variant=variant)
             print(json.dumps({key: report[key] for key in ("selected_instances", "resolved_instances", "execution_counts", "grade_counts")}))
             return 0
         report = await run_case(tasks[0], DockerTaskEnvironment, built.provider, target, args.output,
-                               source=source, code_commit=commit, policy=policy, resume=args.resume)
+                               source=source, code_commit=commit, policy=policy, resume=args.resume,
+                               variant=variant)
         print(json.dumps({"status": report["status"], "resolved": None, "output": str(args.output)}))
         return 0 if report["status"] == "completed" else 1
     finally:
@@ -136,7 +141,14 @@ async def demo(output: Path) -> None:
     print(json.dumps({"status": report["status"], "resolved": None, "output": str(output)}))
 
 
-def main() -> int:
+def _arm_spec(value: str) -> tuple[str, Path]:
+    label, separator, path = value.partition("=")
+    if not separator or not label.strip() or not path.strip():
+        raise argparse.ArgumentTypeError("arm must be NAME=PATH")
+    return label.strip(), Path(path.strip())
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("prepare")
@@ -154,6 +166,9 @@ def main() -> int:
     p.add_argument("--timeout", type=float)
     p.add_argument("--policy", type=Path)
     p.add_argument("--resume", action="store_true")
+    variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--variant", choices=tuple(EVALUATION_VARIANTS))
+    variants.add_argument("--variant-file", type=Path)
     p = commands.add_parser("batch", help="Serial cases, shared admission, gold controls and official grading")
     p.add_argument("--tasks", type=Path, required=True)
     p.add_argument("--grader-data", type=Path, required=True)
@@ -164,6 +179,13 @@ def main() -> int:
     p.add_argument("--timeout", type=float)
     p.add_argument("--policy", type=Path)
     p.add_argument("--resume", action="store_true")
+    variants = p.add_mutually_exclusive_group()
+    variants.add_argument("--variant", choices=tuple(EVALUATION_VARIANTS))
+    variants.add_argument("--variant-file", type=Path)
+    p = commands.add_parser("compare", help="Compare saved batch arms without model or Docker calls")
+    p.add_argument("--arm", type=_arm_spec, action="append", required=True, metavar="NAME=PATH")
+    p.add_argument("--baseline", help="arm label to compare against; defaults to the first arm")
+    p.add_argument("--output", type=Path, help="optional JSON report path")
     p = commands.add_parser("summarize", help="Rebuild summary from saved state, without model calls")
     p.add_argument("--output", type=Path, required=True)
     p = commands.add_parser("demo")
@@ -176,12 +198,19 @@ def main() -> int:
     p.add_argument("--instance-id", action="append", required=True)
     p.add_argument("--split", choices=("dev", "test"), default="dev")
     p.add_argument("--run-id", required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == "prepare":
         prepare(args.revision, args.split, args.instance_id, args.output)
         return 0
     if args.command in {"run", "batch"}:
         return asyncio.run(infer(args))
+    if args.command == "compare":
+        report = compare_batches(args.arm, baseline=args.baseline)
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            write_record(args.output, report)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
     if args.command == "summarize":
         with output_lock(args.output):
             print(json.dumps(summarize(args.output), ensure_ascii=False, indent=2))

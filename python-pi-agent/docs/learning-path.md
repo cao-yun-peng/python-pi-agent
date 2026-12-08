@@ -277,3 +277,7 @@ Windows 练习：比较 CRLF 失败日志与 LF 修复后的 gold baseline，解
 环境练习：构建 evaluation/images/pydicom-1139-pytest7，比较同一个旧 hooks 探针在 pytest 8 与 7 的表现；用 prepare.py 生成解题/判分共用的镜像输入，再比较参考补丁全过与未修复对照仅新增功能测试失败。解释为什么不能删掉失败测试、改写原批次或只给 Agent 容器降级依赖。实测证据见第 46 章环境修复补充。
 
 失败轨迹练习：运行示例 49，从 requests 中定位剩余预算，确认 session 中没有临时预算消息；比较编辑返回 0 与源码语法正确的区别。用 print-only、assert True、原始失败/候选通过和验证后改变补丁四种情况理解 verify。test_evaluation_workflow 与真实 Docker 检查覆盖这些接缝；详细边界见第 46 章与 ADR 0048 补充。
+
+## 受控消融与离线臂对比
+
+阅读[第 62 章](../tutorials/62-controlled-ablation.md)，先运行示例 64。它只用合成臂证据演示 `compare`：确认固定分母 resolved、harness-valid 诊断分母、gained/lost 与 category 转移都来自已保存的 `batch.json`/`state.json`，且文件时间戳不变。然后对照教程中的 g0–g4 表，说明 g0→g1 只隔离反馈位置、g2–g4→g1 各隔离一种上下文机制；解释变体为何条件写入 identity、跨臂续跑为何必须拒绝。用 test_evaluation_ablation 检查摘要请求以 `purpose="compaction"` 落盘并计入 token，用 test_evaluation_compare 检查题目集合/identity 不一致与篡改状态会被拒绝。最后说明单用户轮次下 g2/g3 可能未触发，不能据此宣称“无收益”。

@@ -11,10 +11,11 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypedDict, cast
 
 from ...domain import ModelRequestTarget
 from ...ports import ModelProvider
+from .ablation import EvaluationVariant
 from .cases import digest, output_lock, read_record, run_case, target_record, write_record
 from .docker import CommandRunner, run_command
 from .policy import EvaluationPolicy, SharedRequestLimiter
@@ -100,24 +101,66 @@ class OfficialGrader:
         return GradeResult(status, resolved, str(reports[0]), executed)
 
 
-def summarize(output: Path) -> dict[str, object]:
-    manifest = read_record(output / "batch.json")
-    state = read_record(output / "state.json")
+class BatchSummary(TypedDict):
+    schema_version: int
+    selected_instances: int
+    resolved_instances: int
+    resolved_fraction: float
+    execution_counts: dict[str, int]
+    grade_counts: dict[str, int]
+    reported_usage: dict[str, int]
+    rows: dict[str, dict[str, object]]
+
+
+def _usage_total(row: dict[str, object], key: str) -> int:
+    usage = row.get("reported_usage")
+    if not isinstance(usage, dict):
+        return 0
+    value = usage.get(key)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return 0
+
+
+def analyze_batch(manifest: dict[str, object], state: dict[str, object]) -> BatchSummary:
+    """Derive metrics in memory; callers decide whether to persist a summary."""
     ids = manifest.get("instance_ids")
     rows = state.get("rows")
-    if not isinstance(ids, list) or not isinstance(rows, dict) or set(rows) != set(ids):
+    if not isinstance(ids, list) or not isinstance(rows, dict):
         raise ValueError("batch state lost selected instances")
-    counts = Counter(str(row.get("execution_status", "not_started")) for row in rows.values())
-    resolved = sum(row.get("resolved") is True for row in rows.values())
-    totals = {key: sum(int(row.get("reported_usage", {}).get(key, 0)) for row in rows.values())
-              for key in ("input_tokens", "output_tokens", "total_tokens")}
-    summary: dict[str, object] = {
-        "schema_version": 1, "selected_instances": len(ids), "resolved_instances": resolved,
-        "resolved_fraction": resolved / len(ids) if ids else 0, "execution_counts": dict(counts),
-        "grade_counts": dict(Counter(str(row.get("grade_status", "not_started")) for row in rows.values())),
-        "reported_usage": totals, "rows": rows,
-    }
-    write_record(output / "summary.json", summary)
+    selected: list[str] = []
+    for value in ids:
+        if not isinstance(value, str):
+            raise ValueError("batch instance ids must be strings")
+        selected.append(value)
+    if len(selected) != len(set(selected)):
+        raise ValueError("batch instance ids must be unique")
+    typed_rows: dict[str, dict[str, object]] = {}
+    for key, value in rows.items():
+        if not isinstance(key, str) or not isinstance(value, dict):
+            raise ValueError("batch state lost selected instances")
+        typed_rows[key] = value
+    if set(typed_rows) != set(selected):
+        raise ValueError("batch state lost selected instances")
+    counts = Counter(str(row.get("execution_status", "not_started")) for row in typed_rows.values())
+    resolved = sum(row.get("resolved") is True for row in typed_rows.values())
+    totals = {key: sum(_usage_total(row, key) for row in typed_rows.values())
+              for key in ("input_tokens", "output_tokens", "cached_input_tokens", "total_tokens")}
+    return BatchSummary(
+        schema_version=1, selected_instances=len(selected), resolved_instances=resolved,
+        resolved_fraction=resolved / len(selected) if selected else 0,
+        execution_counts=dict(counts),
+        grade_counts=dict(Counter(str(row.get("grade_status", "not_started"))
+                                  for row in typed_rows.values())),
+        reported_usage=totals, rows=typed_rows,
+    )
+
+
+def summarize(output: Path) -> BatchSummary:
+    manifest = read_record(output / "batch.json")
+    state = read_record(output / "state.json")
+    summary = analyze_batch(manifest, state)
+    write_record(output / "summary.json", cast(dict[str, object], summary))
     return summary
 
 
@@ -126,6 +169,7 @@ async def run_batch(
     provider: ModelProvider, target: ModelRequestTarget, grader: CaseGrader, output: Path,
     *, policy: EvaluationPolicy, source: dict[str, str], code_commit: str,
     grading_data_sha256: str, resume: bool = False, gold_preflight: bool = True,
+    variant: EvaluationVariant | None = None,
 ) -> dict[str, object]:
     ids = [task.instance_id for task in tasks]
     if not ids or len(ids) != len(set(ids)):
@@ -140,6 +184,8 @@ async def run_batch(
                 "policy": policy.record(), "source": source, "code_commit": code_commit,
                 "grading_data_sha256": grading_data_sha256, "gold_preflight": gold_preflight,
                 "history": "base-only", "runtime_versions": versions}
+    if variant is not None:
+        identity["variant"] = variant.record()
     identity_hash = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     if not resume:
         output.mkdir(parents=True, exist_ok=False)
@@ -192,7 +238,7 @@ async def run_batch(
                     execution = await run_case(
                         task, environment_factory, provider, target, case_root, policy=policy,
                         source=source, code_commit=code_commit, resume=(case_root / "case.json").exists(),
-                        limiter=limiter,
+                        limiter=limiter, variant=variant,
                     )
                     row.update(execution_status=execution["status"], error_type=execution.get("error_type"),
                                verification=execution.get('verification'), rate_limit_wait_seconds=execution.get('rate_limit_wait_seconds'),
@@ -228,4 +274,4 @@ async def run_batch(
         finally:
             write_record(output / "state.json", state)
             summarize(output)
-        return summarize(output)
+        return cast(dict[str, object], summarize(output))

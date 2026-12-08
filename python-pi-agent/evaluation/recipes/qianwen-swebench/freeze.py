@@ -20,6 +20,7 @@ import tarfile
 
 import yaml
 
+from pi_agent_py.application.evaluation.ablation import resolve_variant
 from pi_agent_py.application.evaluation.policy import EvaluationPolicy
 from pi_agent_py.application.evaluation.tasks import CodingTask
 
@@ -54,12 +55,12 @@ def freeze(args: argparse.Namespace) -> Path:
     manifest=read(args.tasks)
     raw=read(args.grader_data)
     ids=read(args.instances)
-    if not isinstance(ids,list) or len(ids)!=10 or any(not isinstance(i,str) for i in ids) or len(set(ids))!=10:
-        raise ValueError('this recipe requires exactly ten unique ordered instance IDs')
+    if not isinstance(ids,list) or not ids or any(not isinstance(i,str) or not i for i in ids) or len(set(ids))!=len(ids):
+        raise ValueError('instances must contain nonempty unique ordered IDs')
     tasks={r['instance_id']:CodingTask.from_row(r) for r in manifest['tasks']}
     gold={r['instance_id']:r for r in raw}
-    if set(tasks)!=set(ids) or set(gold)!=set(ids) or len(raw)!=10 or len(manifest['tasks'])!=10:
-        raise ValueError('prepared model tasks and isolated grader rows must match the ten IDs')
+    if set(tasks)!=set(ids) or set(gold)!=set(ids) or len(raw)!=len(ids) or len(manifest['tasks'])!=len(ids):
+        raise ValueError('prepared model tasks and isolated grader rows must match the selected IDs')
     if any(tasks[i]!=CodingTask.from_row(gold[i]) for i in ids):
         raise ValueError('model and grader must use the same task, base commit and image')
     config=yaml.safe_load(args.config.read_text(encoding='utf-8'))
@@ -71,7 +72,19 @@ def freeze(args: argparse.Namespace) -> Path:
     if config.get('resilience',{}).get('enabled') or config.get('capabilities'):
         raise ValueError('provider-only configuration required; retries belong to policy.json')
     policy=EvaluationPolicy.parse(read(args.policy))
+    variant=resolve_variant(getattr(args,'variant',None),getattr(args,'variant_file',None))
     commit=subprocess.check_output(['git','rev-parse',args.code_commit],cwd=ROOT,text=True).strip()
+    runtime_status=subprocess.check_output(
+        ['git','status','--porcelain','--untracked-files=all','--','python-pi-agent/src'],
+        cwd=ROOT,text=True,
+    )
+    if runtime_status.strip():
+        raise ValueError('commit runtime source changes before freezing the experiment')
+    runtime_diff=subprocess.run(
+        ['git','diff','--quiet',commit,'--','python-pi-agent/src'],cwd=ROOT,check=False,
+    )
+    if runtime_diff.returncode:
+        raise ValueError('selected code commit does not contain the current runtime source')
     archive_bytes=subprocess.check_output(['git','archive',commit,'python-pi-agent/src'],cwd=ROOT)
     archive=tarfile.open(fileobj=io.BytesIO(archive_bytes))
     members=archive.getmembers()
@@ -105,7 +118,7 @@ def freeze(args: argparse.Namespace) -> Path:
         'strata':dict(Counter(tasks[i].repo for i in ids)),
         'selected':[{'index':n+1,'instance_id':i,'repo':tasks[i].repo,'image':tasks[i].image} for n,i in enumerate(ids)],
         'scope':'fixed small-repository subset, not a full SWE-bench Lite score',
-        'fixed_denominator':10,'attempts_per_task':1,'replace_failed_tasks':False,
+        'fixed_denominator':len(ids),'attempts_per_task':1,'replace_failed_tasks':False,
         'model':provider['model'],'max_tokens':16000,'thinking':provider.get('thinking'),
         'reasoning_effort':provider.get('reasoning_effort'),
         'case_cost_guard_cny':args.case_limit,'formal_cost_guard_cny':args.formal_limit,
@@ -114,6 +127,7 @@ def freeze(args: argparse.Namespace) -> Path:
                    'reference_date':args.pricing_date,'cache_discount_applied':False},
         'tasks_sha256':digest(output/'data/tasks.json'),'grader_data_sha256':digest(output/'data/grader-data.json'),
         'provider_config_sha256':digest(output/'provider.yaml'),'policy_sha256':digest(output/'policy.json'),
+        'variant':variant.record() if variant is not None else None,
         'code_commit':commit})
     return output
 
@@ -127,11 +141,15 @@ if __name__=='__main__':
     parser.add_argument('--instances',type=Path,default=HERE/'instances.json')
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--code-commit',default='HEAD')
-    parser.add_argument('--case-limit',type=float,default=4)
+    parser.add_argument('--case-limit',type=float,default=6)
     parser.add_argument('--formal-limit',type=float,default=40)
     parser.add_argument('--overall-limit',type=float,default=50)
     parser.add_argument('--prior-accounted',type=float,default=0)
     parser.add_argument('--input-price',type=float,default=2)
     parser.add_argument('--output-price',type=float,default=8)
     parser.add_argument('--pricing-date',default='2026-11-24')
+    variants=parser.add_mutually_exclusive_group()
+    variants.add_argument('--variant',choices=('g0_baseline','g1_cache_friendly','g2_sliding_budget',
+                                               'g3_auto_compaction','g4_observation_masking'))
+    variants.add_argument('--variant-file',type=Path)
     print(json.dumps({'prepared':str(freeze(parser.parse_args())),'paid_model_calls':0}))

@@ -399,6 +399,12 @@ application/evaluation/policy.py 定义强类型策略、批次共享的启动�
 
 第 59 章的低预算配方位于 evaluation/recipes/qianwen-swebench，作为已有评测端口的运维 Consumer，额外提供 Git 源码快照、调用前金额预留和报告整理。人民币 Meter 不属于 EvaluationPolicy 的通用端口，官方镜像 HTTP/OCI 下载器也不进入 Runtime；两者只在显式执行配方脚本时工作。
 
+### 受控消融、公平计费与离线臂对比（ADR 0063）
+
+`application/evaluation/ablation.py` 的 `EvaluationVariant` 只承载请求投影杠杆，经既有 `ContextStrategy`、`ProviderRequestHook`、`CompactionPolicy`/`CompactionStrategy` 组装，不改 domain/ports/runtime。`g0` 保持基线，`g1` 仅把预算反馈移到尾部，`g2` 使用窗口 token 预算，`g3` 自动压缩，`g4` 观测遮蔽；JSON 变体要求完整键集。选择变体时 `variant.record()` 条件写入 case/batch identity，未选择时保持历史 identity 字节；跨变体 `--resume` 因 identity 不同被拒绝。自动压缩的摘要调用复用同一 `RecordingModelProvider`、批次限流器与 `requests/` 快照，以 `purpose="compaction"` 记录，`CompactionBilling` 依据最后一个 `TokenUsage` 补发 `model_usage`，使 token 汇总与续跑已用请求都包含摘要成本。
+
+`taxonomy.py` 只读持久字段，按固定优先级输出 category、attribution 与 detail；`harness-valid` 仅排除 harness/external/operator/pending，保留 success/model/policy，作为诊断分母而不替换固定分母。`compare.py` 在 OS 输出锁内读取各臂 `batch.json`/`state.json`，要求题目集合一致且 identity 除 variant 外相同，输出逐臂汇总、baseline 差值、gained/lost、category 转移与逐题矩阵，不重跑模型、不改写臂证据。CLI `compare --arm NAME=PATH` 复用 `write_record` 原子落盘。见 ADR 0063、教程 62、示例 64。
+
 ### 文本 CLI 参考应用（ADR 0061）
 
 重开带 pending controls 的会话时，CLI 在 `open_session` 启动恢复任务前建立有界订阅，并等待现有队列 idle 后才读取新输入；恢复期间 Ctrl+C 通过公开 Session.abort 取消工作，恢复失败与已提交回答可见。订阅使用 `aclose(discard_pending=False)` 脱离生产者后排空；默认关闭行为不变。普通聊天将存储失败视为致命错误，模型失败仍允许重试。审批只接受能够完整展示的有界标量参数，敏感字段脱敏；未知字段、复合参数或超预算操作默认拒绝。渲染器在每次 model_request_started 清空当前消息的流式比较状态。
