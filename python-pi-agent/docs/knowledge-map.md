@@ -203,3 +203,9 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
 | 检测与拦截分离；基于 durable log 确定性识别重复动作、零进展报错与编辑震荡；尾部换路提示升级为架构级熔断且不破坏 KV 前缀 | `observability/stall_detection.py`（`StallDetectionConfig`、`detect_stall_from_messages`、`detect_stall_from_events`、`StallCircuitBreakerHook`） | `test_stall_detection`（三类停滞、健康轨迹零误报、durable 回放、提示注入→硬熔断升级）；`test_architecture` | [第 65 章](../tutorials/65-stall-detection-and-offline-replay.md)、示例 68、ADR 0066；能零成本离线回放历史轨迹测检测器 P/R，并解释为何停滞治理必须通过架构层熔断而非只靠改 Prompt |
+
+## Fresh-Context 独立验证与 Default-FAIL 契约（ADR 0067）
+
+| 理论 | 实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|
+| 对抗提前交卷与自我评分偏差；默认失败（fail-closed）；干净上下文只读独立验证 + 确定性补丁卫生检查 + 有界返工 | `application/verification.py`（`check_patch_review_ready`、`parse_verifier_verdict`、`FreshContextVerifier`、`run_with_fresh_verifier`） | `test_fresh_verifier`（空/脏补丁检测、畸形输出 fail-closed、零父历史与只读工具裁剪、打回→返工通过、取消传播）；`test_architecture` | [第 66 章](../tutorials/66-fresh-context-verification.md)、示例 69、ADR 0067；能说明为何独立验证器必须隔离父对话历史、确定性卫生检查为何要覆盖模型自评，以及有界返工如何避免无限重试 |
