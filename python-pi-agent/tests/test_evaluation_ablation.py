@@ -73,11 +73,12 @@ class VariantRecordTests(unittest.TestCase):
 
     def test_presets_change_one_named_lever_and_keep_tail_feedback(self):
         self.assertTrue(EVALUATION_VARIANTS["g0_baseline"].is_baseline)
-        self.assertEqual(EVALUATION_VARIANTS["g0_baseline"].feedback_placement, "after_system")
-        for name in ("g1_cache_friendly", "g2_sliding_budget", "g3_auto_compaction",
-                     "g4_observation_masking"):
+        for name in ("g0_baseline", "g1_cache_friendly", "g2_sliding_budget",
+                     "g3_auto_compaction", "g4_observation_masking"):
             self.assertEqual(EVALUATION_VARIANTS[name].feedback_placement, "late_only_tail")
         self.assertFalse(EVALUATION_VARIANTS["g1_cache_friendly"].is_baseline)
+        with self.assertRaisesRegex(ValueError, "feedback_placement"):
+            EvaluationVariant("legacy_broken", feedback_placement="after_system")  # type: ignore[arg-type]
 
 
 class PresetEndToEndTests(unittest.IsolatedAsyncioTestCase):

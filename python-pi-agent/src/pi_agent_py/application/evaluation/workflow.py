@@ -43,14 +43,38 @@ try:
     text = original.decode('utf-8')
     version = hashlib.sha256(original).hexdigest()
     changed_line = None
+    edits_applied = 0
+    excerpt_span = 12
     if args['operation'] == 'edit':
         if version != args['expected_sha256']:
             raise ValueError('stale file version; read the file again')
-        old, new = args['old_text'], args['new_text']
-        if not old or len(old) > 65536 or len(new) > 65536 or text.count(old) != 1:
-            raise ValueError('old_text must match exactly once; replacement limit is 64 KB')
-        changed_line = text[:text.index(old)].count('\n') + 1
-        updated = text.replace(old, new, 1)
+        has_single = 'old_text' in args or 'new_text' in args
+        has_multi = 'edits' in args
+        if has_single == has_multi:
+            raise ValueError('provide either old_text/new_text or edits, not both')
+        if has_multi:
+            raw_edits = args['edits']
+            if not isinstance(raw_edits, list) or not raw_edits or len(raw_edits) > 50:
+                raise ValueError('edits must be a non-empty list of at most 50 replacements')
+            hunks = []
+            for item in raw_edits:
+                if not isinstance(item, dict) or not isinstance(item.get('old_text'), str) or not isinstance(item.get('new_text'), str):
+                    raise ValueError('each edit must have string old_text and new_text')
+                hunks.append((item['old_text'], item['new_text']))
+        else:
+            if not isinstance(args.get('old_text'), str) or not isinstance(args.get('new_text'), str):
+                raise ValueError('old_text and new_text must be strings')
+            hunks = [(args['old_text'], args['new_text'])]
+        updated = text
+        for idx, (old, new) in enumerate(hunks, start=1):
+            if not old or len(old) > 65536 or len(new) > 65536 or updated.count(old) != 1:
+                raise ValueError(f'edit #{idx}: old_text must match exactly once; replacement limit is 64 KB')
+            line_no = updated[:updated.index(old)].count('\n') + 1
+            if changed_line is None or line_no < changed_line:
+                changed_line = line_no
+            excerpt_span = max(excerpt_span, new.count('\n') + 12)
+            updated = updated.replace(old, new, 1)
+        edits_applied = len(hunks)
         if path.suffix == '.py':
             try:
                 compile(updated, str(path), 'exec')
@@ -73,7 +97,7 @@ try:
     start, end = args.get('start_line', 1), args.get('end_line', 160)
     if changed_line is not None:
         start = max(1, changed_line - 5)
-        end = start + min(159, new.count('\n') + 12)
+        end = start + min(159, excerpt_span)
     if type(start) is not int or type(end) is not int or start < 1 or end < start or end-start >= 500:
         raise ValueError('read range must contain 1 to 500 lines')
     lines = text.splitlines()
@@ -81,6 +105,7 @@ try:
     print(json.dumps({'path':str(relative), 'sha256':version, 'total_lines':len(lines),
                       'content':excerpt[:20000], 'truncated':len(excerpt)>20000,
                       'changed_start_line':changed_line,
+                      'edits_applied':edits_applied,
                       'syntax_checked':args['operation']=='edit' and path.suffix=='.py'}))
 except Exception as error:
     print(json.dumps({'error':type(error).__name__, 'details':str(error)}))
@@ -142,9 +167,22 @@ class ContainerFileTool:
             properties.update(start_line={'type': 'integer'}, end_line={'type': 'integer'})
             description = 'Read a UTF-8 container file with line numbers and its SHA-256 version. Paths are relative to /testbed; default lines 1-160, maximum 500 lines.'
         else:
-            properties.update(old_text={'type': 'string'}, new_text={'type': 'string'}, expected_sha256={'type': 'string'})
-            required += ['old_text', 'new_text', 'expected_sha256']
-            description = 'Replace exactly one old_text region in a container file. First read its SHA-256. Stale, ambiguous, or syntactically invalid Python edits are rejected without changing the file. Use this instead of line-index or sed edits.'
+            properties.update(
+                expected_sha256={'type': 'string'},
+                old_text={'type': 'string'},
+                new_text={'type': 'string'},
+                edits={
+                    'type': 'array',
+                    'items': {
+                        'type': 'object',
+                        'properties': {'old_text': {'type': 'string'}, 'new_text': {'type': 'string'}},
+                        'required': ['old_text', 'new_text'],
+                        'additionalProperties': False,
+                    },
+                },
+            )
+            required += ['expected_sha256']
+            description = 'Atomically replace one region (old_text/new_text) or multiple regions (edits=[{old_text, new_text}, ...]) in a container file. First read its SHA-256. Stale, ambiguous, or syntactically invalid Python edits are rejected without changing the file. Use this instead of line-index or sed edits.'
         self._definition = ToolDefinition(operation, description,
             {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False},
             side_effects='read' if operation == 'read' else 'write', requires_approval=True,
@@ -309,7 +347,7 @@ class AssertionVerifier:
         return ToolOutput(content, record, is_error=not valid)
 
 
-BudgetPlacement = Literal["after_system", "tail_inline", "late_only_tail"]
+BudgetPlacement = Literal["tail_inline", "late_only_tail"]
 
 _LATE_TAIL_REQUESTS = 6
 _LATE_TAIL_SECONDS = 180.0
@@ -318,19 +356,19 @@ _LATE_TAIL_SECONDS = 180.0
 class BudgetFeedback:
     """Request-only feedback; final inputs are persisted by RecordingModelProvider.
 
-    ``after_system`` inserts a dedicated system reminder at messages[1] and is
-    the legacy behaviour. ``tail_inline`` appends the reminder to the last
-    message copy every request. ``late_only_tail`` injects nothing during normal
-    exploration and appends the reminder only when finalizing. Tail placements
-    never synthesize a mid-conversation system message: the role sequence stays
-    provider-valid and thinking-mode tool continuations remain intact.
+    ``late_only_tail`` (default) injects nothing during normal exploration and
+    appends the reminder to the last message copy only when finalizing, keeping
+    the KV-cache prefix intact. ``tail_inline`` appends the reminder to the last
+    message copy on every request. Neither placement ever inserts a mutable
+    system message at messages[1], so the role sequence stays provider-valid and
+    thinking-mode tool continuations remain intact.
     """
 
     def __init__(self, max_requests: int, timeout_seconds: float, *,
                  clock: Callable[[], float] = time.monotonic, used_requests: int = 0,
                  deadline: float | None = None, verifier: AssertionVerifier | None = None,
-                 placement: BudgetPlacement = 'after_system') -> None:
-        if placement not in ('after_system', 'tail_inline', 'late_only_tail'):
+                 placement: BudgetPlacement = 'late_only_tail') -> None:
+        if placement not in ('tail_inline', 'late_only_tail'):
             raise ValueError('unknown budget feedback placement')
         self._maximum, self._used, self._clock = max_requests, used_requests, clock
         self._deadline = deadline if deadline is not None else clock() + timeout_seconds
@@ -353,9 +391,7 @@ class BudgetFeedback:
             instruction = 'FINALIZATION: reserve remaining requests for verify and a final answer. Stop exploration and Git history searches. Do not discard a working patch as cleanup. ' + instruction
         reminder_content = '[Evaluation feedback at request preparation; wall time includes rate-limit waits]\n' + json.dumps(record) + '\n' + instruction
         messages = plan.messages
-        if self._placement != 'after_system' and messages and messages[-1].role in ('user', 'tool'):
+        if messages and messages[-1].role in ('user', 'tool'):
             decorated = replace(messages[-1], content=messages[-1].content + '\n\n' + reminder_content)
             return replace(plan, messages=messages[:-1] + (decorated,))
-        reminder = Message('system', reminder_content)
-        offset = 1 if messages and messages[0].role == 'system' else 0
-        return replace(plan, messages=messages[:offset] + (reminder,) + messages[offset:])
+        return replace(plan, messages=messages + (Message('user', reminder_content),))

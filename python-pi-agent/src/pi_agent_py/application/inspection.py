@@ -30,6 +30,7 @@ from ..observability.inspection import (
     TrajectoryInspection,
     build_trajectory_inspection,
 )
+from ..observability.usage import ModelPrice
 from ..storage.jsonl import JsonlSessionStore
 from ..storage.model_requests import FileModelRequestStore
 
@@ -86,6 +87,7 @@ async def load_files_trajectory_inspection(
     trace_files: Sequence[str | Path] = (),
     session_id: str | None = None,
     redaction: EventRedactionPolicy | None = None,
+    price: ModelPrice | None = None,
 ) -> LoadedTrajectoryInspection:
     """Load and align explicit session JSONL, request directory, and trace JSONL files."""
     if session_file is None and requests_dir is None:
@@ -135,6 +137,7 @@ async def load_files_trajectory_inspection(
         requests=all_requests,
         observer_events=observer_events,
         redaction=redaction,
+        price=price,
     )
     label = (
         resolved_session_path.name
@@ -193,6 +196,7 @@ async def load_case_trajectory_inspection(
     *,
     session_id: str | None = None,
     redaction: EventRedactionPolicy | None = None,
+    price: ModelPrice | None = None,
 ) -> LoadedTrajectoryInspection:
     """Load either a single-segment evaluation task directory or a multi-segment case directory."""
     if session_id is not None and (not isinstance(session_id, str) or not session_id.strip()):
@@ -222,12 +226,14 @@ async def load_case_trajectory_inspection(
             segment_dirs,
             explicit_session_id=session_id,
             redaction=redaction,
+            price=price,
         )
 
     return await _load_single_segment_case(
         root,
         explicit_session_id=session_id,
         redaction=redaction,
+        price=price,
     )
 
 
@@ -236,6 +242,7 @@ async def _load_single_segment_case(
     *,
     explicit_session_id: str | None,
     redaction: EventRedactionPolicy | None,
+    price: ModelPrice | None = None,
 ) -> LoadedTrajectoryInspection:
     session_path = root / "session.jsonl"
     requests_path = root / "requests"
@@ -276,6 +283,7 @@ async def _load_single_segment_case(
         requests=requests,
         observer_events=observer_events,
         redaction=redaction,
+        price=price,
     )
     label = report_instance_id or selected_session_id
     return LoadedTrajectoryInspection(
@@ -293,6 +301,7 @@ async def _load_multi_segment_case(
     *,
     explicit_session_id: str | None,
     redaction: EventRedactionPolicy | None,
+    price: ModelPrice | None = None,
 ) -> LoadedTrajectoryInspection:
     top_report = root / "report.json"
     latest_segment_report = next(
@@ -345,6 +354,7 @@ async def _load_multi_segment_case(
         requests=merged_requests,
         observer_events=observer_events,
         redaction=redaction,
+        price=price,
     )
     label = report_instance_id or selected_session_id
     return LoadedTrajectoryInspection(

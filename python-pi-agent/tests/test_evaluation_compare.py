@@ -201,11 +201,19 @@ class CompareTests(unittest.TestCase):
             base_row["trajectory_diagnostics"] = {
                 "input_tokens": 100, "cached_input_tokens": 20,
                 "prefix_breaks_by_reason": {"context_window_trim": 2},
+                "prefix_break_recomputed_input_tokens": 80,
+                "prefix_break_recomputed_tokens_by_reason": {"context_window_trim": 80},
+                "conservative_cost": 0.28,
+                "cache_aware_cost": 0.24,
                 "post_trim_duplicate_read_count": 1,
             }
             arm_row["trajectory_diagnostics"] = {
                 "input_tokens": 100, "cached_input_tokens": 70,
                 "prefix_breaks_by_reason": {"observation_masking": 3},
+                "prefix_break_recomputed_input_tokens": 30,
+                "prefix_break_recomputed_tokens_by_reason": {"observation_masking": 30},
+                "conservative_cost": 0.28,
+                "cache_aware_cost": 0.14,
                 "post_trim_duplicate_read_count": 0,
             }
             base = write_arm(root / "base", {"i1": base_row})
@@ -222,6 +230,12 @@ class CompareTests(unittest.TestCase):
                 "cache_hit_ratio": 0.5,
                 "post_trim_duplicate_read_count": -1,
                 "prefix_breaks_by_reason": {"context_window_trim": -2, "observation_masking": 3},
+                "prefix_break_recomputed_input_tokens": -50,
+                "prefix_break_recomputed_tokens_by_reason": {
+                    "context_window_trim": -80, "observation_masking": 30,
+                },
+                "conservative_cost": 0.0,
+                "cache_aware_cost": -0.1,
             })
 
     def test_baseline_can_be_any_arm_and_reverses_delta(self):

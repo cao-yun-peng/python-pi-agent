@@ -49,6 +49,25 @@ class RecipeAccountingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(raw.requests),1)
             self.assertEqual(meter.totals()['physical_calls_started'],1)
 
+    async def test_dual_basis_cache_aware_accounting_keeps_conservative_guard(self):
+        module=recipe_module()
+        with tempfile.TemporaryDirectory() as directory,contextlib.redirect_stdout(io.StringIO()):
+            folder=Path(directory)
+            module.HERE=folder
+            # 1_000_000 input tokens (900_000 cached), 100_000 output tokens.
+            # Busy: 1.0 * 2 + 0.1 * 8 = 2.8 CNY
+            # Cache-aware (0.04/M): 0.1 * 2 + 0.9 * 0.04 + 0.1 * 8 = 0.2 + 0.036 + 0.8 = 1.036 CNY
+            raw=FakeProvider([[TokenUsage(1_000_000,100_000,1_100_000,900_000),Finish()]])
+            meter=module.Meter(raw,path=folder,case_limit=10,global_limit=20,
+                               input_price=2.0,output_price=8.0,cached_input_price=0.04)
+            meter.phase='sample__task-1'
+            _=[event async for event in meter.stream([Message('user','hello')],context=context())]
+            totals=meter.totals()
+            self.assertEqual(totals['reported_busy_estimate_cny'],2.8)
+            self.assertEqual(totals['budget_accounted_cny'],2.8)
+            self.assertEqual(totals['reported_cache_aware_estimate_cny'],1.036)
+            self.assertEqual(totals['cache_hit_ratio'],0.9)
+
     async def test_publish_uses_selected_batch_size(self):
         module=recipe_module()
         with tempfile.TemporaryDirectory() as directory:

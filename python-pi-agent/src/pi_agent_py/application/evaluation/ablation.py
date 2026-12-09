@@ -24,7 +24,7 @@ from ...ports import CompactionPolicy, ContextStrategy, EventSink, ModelDispatch
 from .workflow import BudgetPlacement
 
 ContextMode = Literal["full", "token_budget", "auto_compaction", "observation_masking"]
-_FEEDBACK_PLACEMENTS = frozenset({"after_system", "tail_inline", "late_only_tail"})
+_FEEDBACK_PLACEMENTS = frozenset({"tail_inline", "late_only_tail"})
 _CONTEXT_MODES = frozenset({"full", "token_budget", "auto_compaction", "observation_masking"})
 _DEFAULT_TOKEN_BUDGET = 24_000
 _RECORD_KEYS = frozenset({
@@ -61,7 +61,7 @@ class EvaluationVariant:
     """One controlled arm; immutable and serializable for manifests."""
 
     name: str
-    feedback_placement: BudgetPlacement = "after_system"
+    feedback_placement: BudgetPlacement = "late_only_tail"
     context_mode: ContextMode = "full"
     token_budget: int | None = None
     mask_keep_recent_turns: int = 4

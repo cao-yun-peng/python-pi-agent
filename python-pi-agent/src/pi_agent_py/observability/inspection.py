@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from pathlib import PurePosixPath
 from typing import Literal, TypeAlias, cast
 
@@ -24,6 +25,7 @@ from ..domain import (
 from ..errors import SessionReplayError
 from ..storage.transitions import replay_session, validate_session_id
 from .events import EventRedactionPolicy
+from .usage import ModelPrice
 
 TurnStatus: TypeAlias = Literal["committed", "uncommitted_request", "session_only"]
 PrefixChangeReason: TypeAlias = Literal[
@@ -320,12 +322,21 @@ class TrajectoryDiagnostics:
     recovered_timeout_count: int
     turns_after_last_edit: int | None
     turns_after_first_accepted_verify: int | None
+    prefix_break_recomputed_input_tokens: int = 0
+    prefix_break_recomputed_tokens_by_reason: Mapping[str, int] = field(default_factory=dict)
+    conservative_cost: float | None = None
+    cache_aware_cost: float | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
             "prefix_breaks_by_reason",
             _freeze_metadata(dict(self.prefix_breaks_by_reason)),
+        )
+        object.__setattr__(
+            self,
+            "prefix_break_recomputed_tokens_by_reason",
+            _freeze_metadata(dict(self.prefix_break_recomputed_tokens_by_reason)),
         )
         object.__setattr__(
             self,
@@ -351,6 +362,12 @@ class TrajectoryDiagnostics:
             "prefix_breaks_by_reason": dict(
                 cast(Mapping[str, JSONValue], self.prefix_breaks_by_reason)
             ),
+            "prefix_break_recomputed_input_tokens": self.prefix_break_recomputed_input_tokens,
+            "prefix_break_recomputed_tokens_by_reason": dict(
+                cast(Mapping[str, JSONValue], self.prefix_break_recomputed_tokens_by_reason)
+            ),
+            "conservative_cost": self.conservative_cost,
+            "cache_aware_cost": self.cache_aware_cost,
             "total_tool_calls": self.total_tool_calls,
             "tool_error_count": self.tool_error_count,
             "duplicate_read_count": self.duplicate_read_count,
@@ -439,6 +456,7 @@ def build_trajectory_inspection(
     requests: Sequence[RecordedModelRequest] = (),
     observer_events: Sequence[AgentEvent] = (),
     redaction: EventRedactionPolicy | None = None,
+    price: ModelPrice | None = None,
 ) -> TrajectoryInspection:
     """Align durable session events, recorded model requests, and observer events."""
     validate_session_id(session_id)
@@ -465,6 +483,7 @@ def build_trajectory_inspection(
         compaction_groups=compaction_groups,
         observer=observer,
         redaction=redaction,
+        price=price,
     )
     compaction_requests = tuple(
         _build_compaction_request(group, observer, redaction=redaction)
@@ -1246,6 +1265,7 @@ def _analyze_turns(
     compaction_groups: Sequence[_LogicalRequestGroup],
     observer: _ObserverIndex,
     redaction: EventRedactionPolicy | None = None,
+    price: ModelPrice | None = None,
 ) -> tuple[tuple[InspectedTurn, ...], TrajectoryDiagnostics]:
     prev_request_messages: tuple[Message, ...] | None = None
     prev_injected_set: frozenset[int] = frozenset()
@@ -1259,7 +1279,12 @@ def _analyze_turns(
     inspected_turns: list[InspectedTurn] = []
     prefix_break_turns: list[int] = []
     prefix_breaks_by_reason: Counter[str] = Counter()
+    prefix_break_recomputed_input_tokens = 0
+    prefix_break_recomputed_tokens_by_reason: Counter[str] = Counter()
     edit_failures_by_reason: Counter[str] = Counter()
+    total_conservative_cost = Decimal(0)
+    total_cache_aware_cost = Decimal(0)
+    priced_usage_count = 0
 
     committed_turns = 0
     uncommitted_turns = 0
@@ -1396,6 +1421,15 @@ def _analyze_turns(
             total_output_tokens += usage.output_tokens
             total_cached_input_tokens += usage.cached_input_tokens or 0
             total_reported_tokens += usage.total_tokens
+            if prefix_changed:
+                recomputed = max(0, usage.input_tokens - (usage.cached_input_tokens or 0))
+                prefix_break_recomputed_input_tokens += recomputed
+                prefix_break_recomputed_tokens_by_reason[prefix_reason] += recomputed
+            if price is not None:
+                dual = price.estimate_dual(usage)
+                total_conservative_cost += dual.conservative
+                total_cache_aware_cost += dual.cache_aware
+                priced_usage_count += 1
 
         duration_ms = (
             observer.duration_by_request.get(req_id)
@@ -1613,6 +1647,11 @@ def _analyze_turns(
             total_output_tokens += comp_usage.output_tokens
             total_cached_input_tokens += comp_usage.cached_input_tokens or 0
             total_reported_tokens += comp_usage.total_tokens
+            if price is not None:
+                dual = price.estimate_dual(comp_usage)
+                total_conservative_cost += dual.conservative
+                total_cache_aware_cost += dual.cache_aware
+                priced_usage_count += 1
 
     total_turns = len(inspected_turns)
     last_committed_turn_index = max(
@@ -1661,6 +1700,16 @@ def _analyze_turns(
         peak_input_tokens=peak_input_tokens,
         prefix_break_turns=tuple(prefix_break_turns),
         prefix_breaks_by_reason=dict(sorted(prefix_breaks_by_reason.items())),
+        prefix_break_recomputed_input_tokens=prefix_break_recomputed_input_tokens,
+        prefix_break_recomputed_tokens_by_reason=dict(
+            sorted(prefix_break_recomputed_tokens_by_reason.items())
+        ),
+        conservative_cost=(
+            round(float(total_conservative_cost), 6) if priced_usage_count > 0 else None
+        ),
+        cache_aware_cost=(
+            round(float(total_cache_aware_cost), 6) if priced_usage_count > 0 else None
+        ),
         total_tool_calls=total_tool_calls,
         tool_error_count=tool_error_count,
         duplicate_read_count=duplicate_read_count,

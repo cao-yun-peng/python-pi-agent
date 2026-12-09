@@ -12,8 +12,16 @@ from ..domain import AgentEvent, TokenUsage
 
 
 @dataclass(frozen=True, slots=True)
+class DualCostEstimate:
+    """Dual-basis cost estimate in the price table's currency unit."""
+
+    conservative: Decimal
+    cache_aware: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class ModelPrice:
-    """USD per million tokens; cached input is a subset of input tokens."""
+    """Price per million tokens; cached input is a subset of input tokens."""
 
     input: Decimal
     output: Decimal
@@ -24,7 +32,15 @@ class ModelPrice:
             if value is not None and (not value.is_finite() or value < 0):
                 raise ValueError("token prices must be finite and non-negative")
 
+    def estimate_conservative(self, usage: TokenUsage) -> Decimal:
+        """Estimate cost without applying any cache discount (for budget guardrails)."""
+        return (
+            self.input * usage.input_tokens
+            + self.output * usage.output_tokens
+        ) / 1_000_000
+
     def estimate(self, usage: TokenUsage) -> Decimal:
+        """Estimate cache-aware cost using cached_input price when provided."""
         cached = usage.cached_input_tokens or 0
         cache_price = self.input if self.cached_input is None else self.cached_input
         return (
@@ -32,6 +48,13 @@ class ModelPrice:
             + cache_price * cached
             + self.output * usage.output_tokens
         ) / 1_000_000
+
+    def estimate_dual(self, usage: TokenUsage) -> DualCostEstimate:
+        """Return both conservative (no cache discount) and cache-aware estimates."""
+        return DualCostEstimate(
+            conservative=self.estimate_conservative(usage),
+            cache_aware=self.estimate(usage),
+        )
 
 
 @dataclass(frozen=True, slots=True)

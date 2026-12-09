@@ -103,6 +103,12 @@ def _usage(row: dict[str, object]) -> dict[str, int]:
     return {key: _int_value(usage.get(key)) for key in _USAGE_KEYS}
 
 
+def _optional_float(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return None
+
+
 def _diagnostics(row: dict[str, object]) -> dict[str, object] | None:
     value = row.get("trajectory_diagnostics")
     if not isinstance(value, dict):
@@ -112,10 +118,21 @@ def _diagnostics(row: dict[str, object]) -> dict[str, object] | None:
         key: _int_value(count) for key, count in prefix.items()
         if isinstance(prefix, dict) and isinstance(key, str)
     } if isinstance(prefix, dict) else {}
+    recomputed = value.get("prefix_break_recomputed_tokens_by_reason")
+    recomputed_by_reason = {
+        key: _int_value(count) for key, count in recomputed.items()
+        if isinstance(recomputed, dict) and isinstance(key, str)
+    } if isinstance(recomputed, dict) else {}
     return {
         "input_tokens": _int_value(value.get("input_tokens")),
         "cached_input_tokens": _int_value(value.get("cached_input_tokens")),
         "prefix_breaks_by_reason": prefix_counts,
+        "prefix_break_recomputed_input_tokens": _int_value(
+            value.get("prefix_break_recomputed_input_tokens")
+        ),
+        "prefix_break_recomputed_tokens_by_reason": recomputed_by_reason,
+        "conservative_cost": _optional_float(value.get("conservative_cost")),
+        "cache_aware_cost": _optional_float(value.get("cache_aware_cost")),
         "post_trim_duplicate_read_count": _int_value(value.get("post_trim_duplicate_read_count")),
     }
 
@@ -128,10 +145,20 @@ def _arm_diagnostics(arm: _Arm) -> dict[str, object] | None:
     input_tokens = sum(record["input_tokens"] for record in usage)
     cached_tokens = sum(record["cached_input_tokens"] for record in usage)
     prefix_counts: Counter[str] = Counter()
+    recomputed_by_reason: Counter[str] = Counter()
+    conservative_costs: list[float] = []
+    cache_aware_costs: list[float] = []
     for record in records:
         prefix = record.get("prefix_breaks_by_reason")
         if isinstance(prefix, dict):
             prefix_counts.update({key: _int_value(value) for key, value in prefix.items()})
+        recomputed = record.get("prefix_break_recomputed_tokens_by_reason")
+        if isinstance(recomputed, dict):
+            recomputed_by_reason.update({key: _int_value(value) for key, value in recomputed.items()})
+        if (cons := _optional_float(record.get("conservative_cost"))) is not None:
+            conservative_costs.append(cons)
+        if (real := _optional_float(record.get("cache_aware_cost"))) is not None:
+            cache_aware_costs.append(real)
     return {
         "inspected_instances": len(records),
         "input_tokens": input_tokens,
@@ -141,6 +168,12 @@ def _arm_diagnostics(arm: _Arm) -> dict[str, object] | None:
         ),
         "cache_hit_ratio": round(cached_tokens / input_tokens, 6) if input_tokens else 0.0,
         "prefix_breaks_by_reason": dict(prefix_counts),
+        "prefix_break_recomputed_input_tokens": sum(
+            _int_value(record.get("prefix_break_recomputed_input_tokens")) for record in records
+        ),
+        "prefix_break_recomputed_tokens_by_reason": dict(recomputed_by_reason),
+        "conservative_cost": round(sum(conservative_costs), 6) if conservative_costs else None,
+        "cache_aware_cost": round(sum(cache_aware_costs), 6) if cache_aware_costs else None,
         "post_trim_duplicate_read_count": sum(
             _int_value(record.get("post_trim_duplicate_read_count")) for record in records
         ),
@@ -253,6 +286,13 @@ def _delta(base: _Arm, arm: _Arm) -> dict[str, object]:
         base_prefix = base_diagnostics["prefix_breaks_by_reason"]
         arm_prefix = arm_diagnostics["prefix_breaks_by_reason"]
         assert isinstance(base_prefix, dict) and isinstance(arm_prefix, dict)
+        base_recomputed = base_diagnostics["prefix_break_recomputed_tokens_by_reason"]
+        arm_recomputed = arm_diagnostics["prefix_break_recomputed_tokens_by_reason"]
+        assert isinstance(base_recomputed, dict) and isinstance(arm_recomputed, dict)
+        base_cons = _optional_float(base_diagnostics.get("conservative_cost"))
+        arm_cons = _optional_float(arm_diagnostics.get("conservative_cost"))
+        base_real = _optional_float(base_diagnostics.get("cache_aware_cost"))
+        arm_real = _optional_float(arm_diagnostics.get("cache_aware_cost"))
         diagnostics_delta = {
             "cached_input_tokens": (
                 _int_value(arm_diagnostics["cached_input_tokens"])
@@ -270,6 +310,24 @@ def _delta(base: _Arm, arm: _Arm) -> dict[str, object]:
                 reason: _int_value(arm_prefix.get(reason)) - _int_value(base_prefix.get(reason))
                 for reason in sorted(set(base_prefix) | set(arm_prefix))
             },
+            "prefix_break_recomputed_input_tokens": (
+                _int_value(arm_diagnostics["prefix_break_recomputed_input_tokens"])
+                - _int_value(base_diagnostics["prefix_break_recomputed_input_tokens"])
+            ),
+            "prefix_break_recomputed_tokens_by_reason": {
+                reason: _int_value(arm_recomputed.get(reason)) - _int_value(base_recomputed.get(reason))
+                for reason in sorted(set(base_recomputed) | set(arm_recomputed))
+            },
+            "conservative_cost": (
+                round(arm_cons - base_cons, 6)
+                if base_cons is not None and arm_cons is not None
+                else None
+            ),
+            "cache_aware_cost": (
+                round(arm_real - base_real, 6)
+                if base_real is not None and arm_real is not None
+                else None
+            ),
         }
     return {
         "resolved_delta": (

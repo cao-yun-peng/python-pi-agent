@@ -123,8 +123,11 @@ def freeze(args: argparse.Namespace) -> Path:
         'reasoning_effort':provider.get('reasoning_effort'),
         'case_cost_guard_cny':args.case_limit,'formal_cost_guard_cny':args.formal_limit,
         'overall_user_budget_cny':args.overall_limit,'prior_calibration_accounted_cny':args.prior_accounted,
-        'pricing':{'input_cny_per_million':args.input_price,'output_cny_per_million':args.output_price,
-                   'reference_date':args.pricing_date,'cache_discount_applied':False},
+        'pricing':{'input_cny_per_million':args.input_price,
+                   'cached_input_cny_per_million':getattr(args,'cached_input_price',0.04),
+                   'output_cny_per_million':args.output_price,
+                   'reference_date':args.pricing_date,'cache_discount_applied':False,
+                   'dual_basis_accounting':True},
         'tasks_sha256':digest(output/'data/tasks.json'),'grader_data_sha256':digest(output/'data/grader-data.json'),
         'provider_config_sha256':digest(output/'provider.yaml'),'policy_sha256':digest(output/'policy.json'),
         'variant':variant.record() if variant is not None else None,
@@ -146,6 +149,7 @@ if __name__=='__main__':
     parser.add_argument('--overall-limit',type=float,default=50)
     parser.add_argument('--prior-accounted',type=float,default=0)
     parser.add_argument('--input-price',type=float,default=2)
+    parser.add_argument('--cached-input-price',type=float,default=0.04)
     parser.add_argument('--output-price',type=float,default=8)
     parser.add_argument('--pricing-date',default='2026-11-24')
     variants=parser.add_mutually_exclusive_group()

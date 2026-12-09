@@ -50,6 +50,18 @@ metrics={k:v for k,v in summary.items() if k!='rows'}
 if meter.get('totals'):
     metrics['formal_cost_accounting']=meter['totals']
     metrics['combined_budget_accounted_cny']=round(meter['totals']['budget_accounted_cny']+summary['prior_calibration_accounted_cny'],6)
+prefix_breaks_by_reason=collections.Counter()
+prefix_break_recomputed_by_reason=collections.Counter()
+prefix_break_recomputed_total=0
+for row in rows:
+    diag=row.get('trajectory_diagnostics')
+    if isinstance(diag,dict):
+        if isinstance(diag.get('prefix_breaks_by_reason'),dict):
+            prefix_breaks_by_reason.update(diag['prefix_breaks_by_reason'])
+        if isinstance(diag.get('prefix_break_recomputed_tokens_by_reason'),dict):
+            prefix_break_recomputed_by_reason.update(diag['prefix_break_recomputed_tokens_by_reason'])
+        if isinstance(diag.get('prefix_break_recomputed_input_tokens'),int):
+            prefix_break_recomputed_total+=diag['prefix_break_recomputed_input_tokens']
 metrics.update(gold_preflight_passed=sum(r.get('gold_passed') is True for r in rows),
                gold_preflight_failed=sum(r.get('grade_status')=='preflight_failed' for r in rows),
                model_executed_instances=sum(r['physical_requests_started']>0 for r in rows),
@@ -59,6 +71,9 @@ metrics.update(gold_preflight_passed=sum(r.get('gold_passed') is True for r in r
                tool_timeouts_with_followup=sum(r.get('tool_timeouts_with_followup',0) for r in rows),
                case_cost_guard_stops=sum(r.get('stop_reason')=='case_cost_guard' for r in rows),
                output_length_finishes=sum(r['length_finishes'] for r in rows),
+               prefix_breaks_by_reason=dict(sorted(prefix_breaks_by_reason.items())),
+               prefix_break_recomputed_input_tokens=prefix_break_recomputed_total,
+               prefix_break_recomputed_tokens_by_reason=dict(sorted(prefix_break_recomputed_by_reason.items())),
                resolved_fraction_fixed=summary['resolved_instances']/10)
 valid=metrics['gold_preflight_passed']
 metrics['resolved_fraction_gold_valid']=(summary['resolved_instances']/valid if valid else None) if summary['status']=='finished' else None
@@ -70,10 +85,13 @@ lines=['千问 DeepSeek：固定十题正式子集评测',
        '范围: Requests/Pytest/Sphinx/Flask 分层抽样，固定种子20261124；不是全量成绩。',
        f"每题一次尝试；{policy['max_requests']}次逻辑请求/{policy['timeout_seconds']}秒/输出上限{selection['max_tokens']}/verification {policy['verification_timeout_seconds']}秒；失败不替换。",
        '耗时为Agent任务执行时间（含工具），不含镜像准备、gold预检和独立官方判分。',
-       '计费: 冻结单价保守估算，不计缓存优惠；缺失用量保留预留，实际以账单为准。','',
-       '编号 | 任务 | 执行状态 | 官方判分 | 逻辑/物理请求 | 耗时秒 | 保守记账元']
+       '计费: 双口径输出（保守记账不计缓存优惠用于预算护栏；缓存真实口径按冻结缓存价估算，实际以账单为准）。','',
+       '编号 | 任务 | 执行状态 | 官方判分 | 逻辑/物理请求 | 耗时秒 | 缓存命中率 | 保守记账元 | 缓存真实元']
 for row in rows:
-    cost=row.get('physical_cost_accounting',{}).get('budget_accounted_cny',0)
+    accounting=row.get('physical_cost_accounting',{})
+    cost=accounting.get('budget_accounted_cny',0)
+    cache_cost=accounting.get('reported_cache_aware_estimate_cny',cost)
+    hit_ratio=accounting.get('cache_hit_ratio',0.0)
     if row.get('grade_status')=='preflight_failed':
         verdict='预检失败，未评模型'
     elif row.get('execution_status')=='environment_preparation_failed':
@@ -84,7 +102,8 @@ for row in rows:
         verdict='通过' if row.get('resolved') is True else ('未通过' if row.get('resolved') is False else '未判分')
     execution='预算护栏停止' if row.get('stop_reason')=='case_cost_guard' else row['execution_status']
     lines.append(f"{row['index']} | {row['instance_id']} | {execution} | {verdict} | "
-                 f"{row['logical_requests_started']}/{row['physical_requests_started']} | {row.get('duration_seconds')} | {cost:.4f}")
+                 f"{row['logical_requests_started']}/{row['physical_requests_started']} | {row.get('duration_seconds')} | "
+                 f"{hit_ratio:.1%} | {cost:.4f} | {cache_cost:.4f}")
 lines+=['',json.dumps(report['summary'],ensure_ascii=False,indent=2)]
 (HERE/'REPORT.txt').write_text('\n'.join(lines)+'\n',encoding='utf-8')
 print(json.dumps({'finished':summary['finished_instances'],'resolved':summary['resolved_instances'],

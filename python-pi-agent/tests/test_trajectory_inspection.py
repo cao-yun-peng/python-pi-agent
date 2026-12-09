@@ -720,6 +720,28 @@ class TrajectoryInspectionRuntimeIntegrationTests(unittest.TestCase):
         self.assertNotIn("Finished inspection.", exported)
         self.assertIn("[REDACTED]", exported)
 
+        # Dual-basis cost accounting and prefix-break recomputed token attribution.
+        from decimal import Decimal
+        from pi_agent_py.observability.usage import ModelPrice
+
+        priced = build_trajectory_inspection(
+            "live-sess",
+            durable_events,
+            requests=recorded_requests,
+            observer_events=decoded_trace,
+            price=ModelPrice(Decimal("2"), Decimal("8"), Decimal("0.04")),
+        )
+        self.assertGreater(priced.diagnostics.prefix_break_recomputed_input_tokens, 0)
+        self.assertEqual(
+            priced.diagnostics.prefix_break_recomputed_tokens_by_reason.get("dynamic_injection"),
+            priced.diagnostics.prefix_break_recomputed_input_tokens,
+        )
+        self.assertIsNotNone(priced.diagnostics.conservative_cost)
+        self.assertIsNotNone(priced.diagnostics.cache_aware_cost)
+        assert priced.diagnostics.conservative_cost is not None
+        assert priced.diagnostics.cache_aware_cost is not None
+        self.assertLessEqual(priced.diagnostics.cache_aware_cost, priced.diagnostics.conservative_cost)
+
 
 if __name__ == "__main__":
     unittest.main()

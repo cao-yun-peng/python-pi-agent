@@ -94,13 +94,17 @@ class BudgetTests(unittest.IsolatedAsyncioTestCase):
         clock[0] = 91
         result = await feedback.prepare(ProviderRequestContext("r", "a", "agent_turn", 4, run_id="run", turn_id="turn"), plan)
         self.assertEqual(result.source_message_count, 3)
-        self.assertEqual(result.messages[0], messages[0])
-        self.assertEqual(result.messages[2:], messages[1:])
-        self.assertIn('"requests_remaining_after_this": 1', result.messages[1].content)
-        self.assertIn('"requests_used_before_this": 38', result.messages[1].content)
-        self.assertIn('"seconds_remaining_at_preparation": 9', result.messages[1].content)
-        self.assertIn("FINALIZATION", result.messages[1].content)
+        self.assertEqual(result.messages[:3], messages)
+        self.assertEqual(result.messages[-1].role, "user")
+        self.assertIn('"requests_remaining_after_this": 1', result.messages[-1].content)
+        self.assertIn('"requests_used_before_this": 38', result.messages[-1].content)
+        self.assertIn('"seconds_remaining_at_preparation": 9', result.messages[-1].content)
+        self.assertIn("FINALIZATION", result.messages[-1].content)
         self.assertEqual(plan.messages, messages)
+
+    async def test_after_system_placement_is_removed(self):
+        with self.assertRaisesRegex(ValueError, "unknown budget feedback placement"):
+            BudgetFeedback(5, 100, placement="after_system")  # type: ignore[arg-type]
 
 
 class BudgetPlacementTests(unittest.IsolatedAsyncioTestCase):
@@ -254,6 +258,55 @@ class EditingTests(unittest.IsolatedAsyncioTestCase):
             protected = await invoke(editor, {**args, "path": ".git/config"})
             self.assertTrue(protected.is_error)
 
+    async def test_multi_edit_applies_atomically_and_rolls_back_on_error(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "bug.py"
+            original = b"import sys\n\ndef f():\n    return 1\n\ndef g():\n    return 2\n"
+            path.write_bytes(original)
+            env = LocalEnvironment(root)
+            reader, editor = ContainerFileTool(env, "read"), ContainerFileTool(env, "edit")
+            version = (await invoke(reader, {"path": "bug.py"})).structured_content["sha256"]
+
+            # Second hunk missing -> entire edit rejected, file untouched
+            partial_fail = await invoke(editor, {
+                "path": "bug.py",
+                "expected_sha256": version,
+                "edits": [
+                    {"old_text": "return 1", "new_text": "return 10"},
+                    {"old_text": "missing", "new_text": "x"},
+                ],
+            })
+            self.assertTrue(partial_fail.is_error)
+            self.assertEqual(path.read_bytes(), original)
+
+            # Both old_text and edits -> rejected
+            both_fail = await invoke(editor, {
+                "path": "bug.py",
+                "expected_sha256": version,
+                "old_text": "return 1",
+                "new_text": "return 10",
+                "edits": [{"old_text": "return 2", "new_text": "return 20"}],
+            })
+            self.assertTrue(both_fail.is_error)
+            self.assertEqual(path.read_bytes(), original)
+
+            # Valid atomic multi-edit -> all 3 hunks applied in one call
+            ok = await invoke(editor, {
+                "path": "bug.py",
+                "expected_sha256": version,
+                "edits": [
+                    {"old_text": "import sys", "new_text": "import sys\nimport struct"},
+                    {"old_text": "return 1", "new_text": "return 10"},
+                    {"old_text": "return 2", "new_text": "return 20"},
+                ],
+            })
+            self.assertFalse(ok.is_error, ok.content)
+            self.assertEqual(ok.structured_content["edits_applied"], 3)
+            text = path.read_text()
+            self.assertIn("import struct", text)
+            self.assertIn("return 10", text)
+            self.assertIn("return 20", text)
+
 
 class AssertionTests(unittest.IsolatedAsyncioTestCase):
     async def test_print_only_and_baseline_passing_scripts_cannot_verify(self):
@@ -318,8 +371,9 @@ class WorkflowIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report['status'], 'completed')
             self.assertTrue(report['verification']['current_patch_verified'])
             self.assertEqual(len(provider.requests), 4)
-            self.assertIn('"requests_remaining_after_this": 0', provider.requests[-1][1].content)
-            self.assertIn('"current_patch_verified": true', provider.requests[-1][1].content)
+            self.assertEqual(provider.requests[-1][1].role, 'user')
+            self.assertIn('"requests_remaining_after_this": 0', provider.requests[-1][-1].content)
+            self.assertIn('"current_patch_verified": true', provider.requests[-1][-1].content)
             self.assertNotIn('[Evaluation feedback', (root/'session.jsonl').read_text())
             snapshots = [json.loads(p.read_text()) for p in (root/'requests').glob('*.json')]
-            self.assertTrue(all('[Evaluation feedback' in r['messages'][1]['content'] for r in snapshots))
+            self.assertTrue(all('[Evaluation feedback' in r['messages'][-1]['content'] for r in snapshots))

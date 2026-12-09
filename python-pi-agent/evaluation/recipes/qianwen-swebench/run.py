@@ -8,6 +8,7 @@ import argparse
 import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
+from decimal import Decimal
 import importlib.metadata
 import hashlib
 import json
@@ -28,6 +29,7 @@ from pi_agent_py.application.evaluation.policy import EvaluationPolicy
 from pi_agent_py.application.evaluation.tasks import CodingTask
 from pi_agent_py.domain import Finish, Message, ModelRequestTarget, ProviderRequestContext, TextDelta, ThinkingDelta, TokenUsage
 from pi_agent_py.errors import AgentLoopLimitError, ProviderAuthenticationError, SandboxUnavailableError
+from pi_agent_py.observability.usage import ModelPrice
 from pi_agent_py.providers._openai_compat import serialize_message, serialize_tool
 from pi_agent_py.testing import FakeProvider
 
@@ -47,10 +49,12 @@ class FormalBudgetExceeded(AgentLoopLimitError):
 
 
 class Meter:
-    def __init__(self, provider, *, path=HERE, case_limit=6.0, global_limit=40.0, prior_accounted=0.0, input_price=2.0, output_price=8.0):
+    def __init__(self, provider, *, path=HERE, case_limit=6.0, global_limit=40.0, prior_accounted=0.0,
+                 input_price=2.0, output_price=8.0, cached_input_price=0.04):
         self.provider, self.path = provider, path
         self.case_limit, self.global_limit = case_limit, global_limit
         self.prior_accounted, self.input_price, self.output_price = prior_accounted, input_price, output_price
+        self.cached_input_price = input_price if cached_input_price is None else cached_input_price
         self.phase = ''
         self.rows = []
         self.stop_reason = None
@@ -58,20 +62,29 @@ class Meter:
     def totals(self, phase=None):
         rows = [r for r in self.rows if phase is None or r['instance_id'] == phase]
         actual = sum(r.get('estimated_busy_cny', 0) for r in rows)
+        cache_aware = sum(r.get('estimated_cache_aware_cny', r.get('estimated_busy_cny', 0)) for r in rows)
         held = sum(r['reserved_cny'] for r in rows if 'usage' not in r)
+        input_tokens = sum(r.get('usage', {}).get('input_tokens', 0) for r in rows)
+        cached_tokens = sum(r.get('usage', {}).get('cached_input_tokens') or 0 for r in rows)
         return {'reported_busy_estimate_cny': round(actual, 6),
+                'reported_cache_aware_estimate_cny': round(cache_aware, 6),
                 'missing_usage_reservations_cny': round(held, 6),
                 'budget_accounted_cny': round(actual + held, 6),
                 'physical_calls_started': len(rows), 'usage_received_calls': sum('usage' in r for r in rows),
-                'input_tokens': sum(r.get('usage', {}).get('input_tokens', 0) for r in rows),
+                'input_tokens': input_tokens,
                 'output_tokens': sum(r.get('usage', {}).get('output_tokens', 0) for r in rows),
-                'cached_input_tokens': sum(r.get('usage', {}).get('cached_input_tokens') or 0 for r in rows)}
+                'cached_input_tokens': cached_tokens,
+                'cache_hit_ratio': round(cached_tokens / input_tokens, 6) if input_tokens else 0.0}
 
     def save(self):
         write_record(self.path / 'meter.json', {'totals': self.totals(), 'requests': self.rows,
             'global_limit_cny': self.global_limit, 'case_limit_cny': self.case_limit,
-            'stop_reason': self.stop_reason, 'pricing': {'input_cny_per_million': self.input_price, 'output_cny_per_million': self.output_price,
-                'cache_discount_applied': False},
+            'stop_reason': self.stop_reason, 'pricing': {
+                'input_cny_per_million': self.input_price,
+                'cached_input_cny_per_million': self.cached_input_price,
+                'output_cny_per_million': self.output_price,
+                'cache_discount_applied': False,
+                'dual_basis_accounting': True},
             'reservation_method': 'serialized UTF-8 bytes + 8192 framing allowance + max output 16000; conservative estimate, not exact tokenizer guarantee'})
 
     async def stream(self, messages, tools=(), *, context):
@@ -101,7 +114,13 @@ class Meter:
             async for event in self.provider.stream(messages, tools, context=context):
                 if isinstance(event, TokenUsage):
                     row['usage'] = asdict(event)
+                    cached = event.cached_input_tokens or 0
                     row['estimated_busy_cny'] = (event.input_tokens * self.input_price + event.output_tokens * self.output_price) / 1_000_000
+                    row['estimated_cache_aware_cny'] = (
+                        (event.input_tokens - cached) * self.input_price
+                        + cached * self.cached_input_price
+                        + event.output_tokens * self.output_price
+                    ) / 1_000_000
                     self.save()
                 elif isinstance(event, Finish):
                     row['finish_reason'] = event.reason
@@ -137,6 +156,8 @@ def paired_source(task_source, selected, snapshot_sha256, tasks_sha256):
         input_cny_per_million=str(selected['pricing']['input_cny_per_million']),
         output_cny_per_million=str(selected['pricing']['output_cny_per_million']),
         cache_discount_applied=str(selected['pricing']['cache_discount_applied']).lower())
+    if 'cached_input_cny_per_million' in selected['pricing']:
+        source['cached_input_cny_per_million'] = str(selected['pricing']['cached_input_cny_per_million'])
     return source
 
 
@@ -252,7 +273,16 @@ async def main(resume_preparation=False, retain_images=False):
                   global_limit=selected['formal_cost_guard_cny'],
                   prior_accounted=selected['prior_calibration_accounted_cny'],
                   input_price=selected['pricing']['input_cny_per_million'],
-                  output_price=selected['pricing']['output_cny_per_million'])
+                  output_price=selected['pricing']['output_cny_per_million'],
+                  cached_input_price=selected['pricing'].get(
+                      'cached_input_cny_per_million',
+                      selected['pricing']['input_cny_per_million'],
+                  ))
+    case_price = ModelPrice(
+        Decimal(str(meter.input_price)),
+        Decimal(str(meter.output_price)),
+        Decimal(str(meter.cached_input_price)),
+    )
     state = {'rows': {t.instance_id: {'index': i+1, 'instance_id': t.instance_id, 'repo': t.repo,
         'execution_status': 'not_started', 'resolved': None, 'finished': False} for i,t in enumerate(tasks)}}
     versions = {}
@@ -322,7 +352,7 @@ async def main(resume_preparation=False, retain_images=False):
                 case_path = detail.get('case_path')
                 if isinstance(case_path, str):
                     try:
-                        loaded_inspection = await load_case_trajectory_inspection(case_path)
+                        loaded_inspection = await load_case_trajectory_inspection(case_path, price=case_price)
                         row['trajectory_diagnostics'] = loaded_inspection.inspection.diagnostics.to_dict()
                     except Exception as error:
                         row['trajectory_inspection_error_type'] = type(error).__name__

@@ -100,13 +100,16 @@ class TreeBudgetFeedback:
         status = str(await self._verifier.progress()) if root else "parent owns verification"
         if remaining <= 5 or seconds <= 150:
             instruction += " FINALIZATION: finish current work; do not start more exploration or delegation."
-        reminder = Message("system", (
+        reminder_content = (
             f"[D shared tree budget] used={self._budget.used}; remaining_after_this={remaining}; "
             f"seconds_at_preparation={seconds}; role={'parent' if root else 'read-only-child'}; "
             f"verification={status}. {instruction} Admission waits consume wall time."
-        ))
-        offset = int(bool(plan.messages and plan.messages[0].role == "system"))
-        return replace(plan, messages=plan.messages[:offset] + (reminder,) + plan.messages[offset:])
+        )
+        messages = plan.messages
+        if messages and messages[-1].role in ("user", "tool"):
+            decorated = replace(messages[-1], content=messages[-1].content + "\n\n" + reminder_content)
+            return replace(plan, messages=messages[:-1] + (decorated,))
+        return replace(plan, messages=messages + (Message("user", reminder_content),))
 
 
 def trial_metrics(events: Sequence[AgentEvent], root_session: str, budget: TreeRequestBudget) -> dict[str, object]:

@@ -173,3 +173,8 @@ pydicom 的 pytest 兼容配方属于任务环境准备，复用已有 TaskEnvir
 ## 离线轨迹检视与诊断（ADR 0062）
 
 对应 DeepSeek Harness “Model-visible means logged” 的离线可审计与输入重建思想，在单包内把 `DurableSessionEvent`、`RecordedModelRequest` 与 `AgentEvent` 对齐为确定性指标与自包含离线 HTML，不引入跨进程追踪后端、前端打包工具链或在线重放服务。固定上游 Pi commit 侧重终端内实时会话树操作，无独立请求级投影差异与 SWE-bench 跨段归因报告器；`pi-agent-py inspect` 作为应用与观测层扩展独立维护。见 ADR 0062、第 61 章、示例 63。
+
+
+## 缓存感知双口径计费与前缀卫生（ADR 0064）
+
+对应 MiniMax Code（Token Efficiency：消灭多轮二次方前缀重读）与 DeepSeek Harness 的可审计观测思想，在不修改核心 `runtime/loop.py` 的前提下，于 `observability/` 与 `application/evaluation/` 层移除头部易变注入并补齐双口径计费与前缀破坏重算 token 归因。固定上游 Pi commit 不包含评测级双口径成本护栏与前缀破坏归因；本项目主动省略供应商私有 KV 切分预测器与在线账单 API 拉取，仅消费显式注入的 `ModelPrice` 与离线事件日志。见 ADR 0064、第 63 章、示例 65。

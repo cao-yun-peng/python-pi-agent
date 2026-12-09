@@ -185,3 +185,9 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
 | 一次只改一个请求投影杠杆；实验身份与恢复隔离；摘要请求必须计入成本；失败归因与臂间可比性 | `application/evaluation/ablation.py`（五预设、严格 JSON、条件 identity、`CompactionBilling`）、`taxonomy.py` 固定优先级分类、`compare.py` 只读臂汇总与差值、`cli.py compare` | `test_evaluation_ablation`（预设经 run_task/run_case/run_batch、legacy identity 不变、跨变体续跑拒绝、摘要 150/15/165 token 与 `purpose="compaction"`）；`test_evaluation_compare`（分类优先级、gained/lost、category 转移、harness-valid 分母、identity/题目集合/篡改拒绝、CLI 打印与落盘一致）；`test_evaluation_workflow` 回归尾部反馈 | [第 62 章](../tutorials/62-controlled-ablation.md)、示例 64、ADR 0063；能解释 g0→g1 与 g2–g4→g1 的隔离假设，证明摘要调用不隐形免费，区分固定分母与 harness-valid 诊断分母，并在 identity 不一致时拒绝比较 |
+
+## 缓存感知上下文工程与双口径计费（ADR 0064）
+
+| 理论 | 实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|
+| KV 前缀缓存严格前缀绑定；头部易变注入导致 96%+ 重算；保守预算护栏与缓存感知真实成本分离；前缀破坏重算 token 归因 | 移除 `after_system`（`workflow.py` / `d_trial.py` / `runner.py` / `ablation.py` 默认 `late_only_tail`）；`observability/usage.py::ModelPrice.estimate_dual()`；`observability/inspection.py::TrajectoryDiagnostics` 新增重算 token 与双口径成本；`compare.py` 与 `qianwen-swebench` 配方双口径输出 | `test_evaluation_workflow`、`test_evaluation_ablation`、`test_evaluation_d_trial`、`test_trajectory_inspection`、`test_evaluation_compare`、`test_swebench_ops_recipe`、`test_architecture` | [第 63 章](../tutorials/63-cache-aware-context-engineering.md)、示例 65、ADR 0064；能解释为何 `messages[1]` 一个易变字段会击穿整段历史缓存、为何必须同时保留保守护栏与缓存真实口径，并能用离线示例复现 1×/10×/50× 折扣下的真实成本差 |
