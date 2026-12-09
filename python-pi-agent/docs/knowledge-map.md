@@ -197,3 +197,9 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
 | 上游上下文降噪：在沙箱脚本内批量检索、过滤与聚合，只把精简结论回传主上下文，同时压低步数与输入 token；状态感知分段压缩与缓存门控 | `tools/ptc.py`（`PtcLimits`、`PtcExecutor` 协议、`validate_ptc_script` AST 护栏、`PtcScriptTool`、三类 Executor）；`ablation.py` / `runner.py` 接入 `g_ptc_read_batch`；`context/segment_compaction.py`（`extract_working_state`、`SegmentCompactionStrategy`、`CacheAwareCompactionPolicy`） | `test_ptc`、`test_segment_compaction`、`test_compaction`、`test_evaluation_ablation`、`test_architecture` | [第 64 章](../tutorials/64-programmatic-tool-calling.md)、示例 66/67、ADR 0065；能说明 PTC 相对事后观测掩码的上游优势、只读沙箱主边界与 AST 纵深防御的分工，以及分段压缩为何要确定性保留工作集并受缓存经济学门控 |
+
+## 离线停滞检测与架构级熔断（ADR 0066）
+
+| 理论 | 实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|
+| 检测与拦截分离；基于 durable log 确定性识别重复动作、零进展报错与编辑震荡；尾部换路提示升级为架构级熔断且不破坏 KV 前缀 | `observability/stall_detection.py`（`StallDetectionConfig`、`detect_stall_from_messages`、`detect_stall_from_events`、`StallCircuitBreakerHook`） | `test_stall_detection`（三类停滞、健康轨迹零误报、durable 回放、提示注入→硬熔断升级）；`test_architecture` | [第 65 章](../tutorials/65-stall-detection-and-offline-replay.md)、示例 68、ADR 0066；能零成本离线回放历史轨迹测检测器 P/R，并解释为何停滞治理必须通过架构层熔断而非只靠改 Prompt |
