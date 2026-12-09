@@ -23,3 +23,13 @@ python examples/69_fresh_context_verifier_loop.py
 ```
 
 示例演示主 Agent 第一轮提交含 `breakpoint()` 的补丁被独立验证器打回，经过 1 轮返工清理后验收通过的全过程（零付费 API 调用）。
+
+## 4 延伸：产物落盘式 Subagent 隔离（示例 70）
+
+子 Agent 探索十几个文件后，如果把几千上万字的原始报告直接塞回父 Agent 的 tool result，会瞬间撑大主上下文并拉高后续每轮的 KV 缓存读取成本。
+
+`application/subagents.py` 新增了可选的 **`ArtifactHandoffPolicy` + `SubagentArtifactStore`**（提供 `FileSubagentArtifactStore` 与离线 `InMemorySubagentArtifactStore`）以及只读按需读取工具 **`ReadSubagentArtifactTool`**：
+- 当子 Agent 输出超过 `max_inline_chars` 时，完整原文自动落盘，父上下文只收到有界摘要预览 + 含 `artifact_id`/`path`/`sha256` 的引用标记；
+- 仅当父 Agent 需要核对原文细节时，才通过 `read_subagent_artifact` 按字符切片按需拉取。
+
+离线验证见 [70_subagent_artifact_handoff.py](../examples/70_subagent_artifact_handoff.py)。

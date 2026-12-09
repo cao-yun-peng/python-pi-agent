@@ -208,4 +208,4 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
-| 对抗提前交卷与自我评分偏差；默认失败（fail-closed）；干净上下文只读独立验证 + 确定性补丁卫生检查 + 有界返工 | `application/verification.py`（`check_patch_review_ready`、`parse_verifier_verdict`、`FreshContextVerifier`、`run_with_fresh_verifier`） | `test_fresh_verifier`（空/脏补丁检测、畸形输出 fail-closed、零父历史与只读工具裁剪、打回→返工通过、取消传播）；`test_architecture` | [第 66 章](../tutorials/66-fresh-context-verification.md)、示例 69、ADR 0067；能说明为何独立验证器必须隔离父对话历史、确定性卫生检查为何要覆盖模型自评，以及有界返工如何避免无限重试 |
+| 对抗提前交卷与自我评分偏差；默认失败（fail-closed）；干净上下文只读独立验证 + 确定性补丁卫生检查 + 有界返工；子 Agent 产物落盘隔离 | `application/verification.py`（`check_patch_review_ready`、`parse_verifier_verdict`、`FreshContextVerifier`、`run_with_fresh_verifier`）；`application/subagents.py`（`ArtifactHandoffPolicy`、`SubagentArtifactStore`、`ReadSubagentArtifactTool`） | `test_fresh_verifier`、`test_subagent_artifacts`、`test_subagents`、`test_architecture` | [第 66 章](../tutorials/66-fresh-context-verification.md)、示例 69/70、ADR 0067；能说明为何独立验证器必须隔离父对话历史、确定性卫生检查为何要覆盖模型自评，以及产物落盘如何阻断子 Agent 原始探索报告污染主上下文 |

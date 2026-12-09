@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
+import hashlib
+import json
+from pathlib import Path
+import re
 from types import MappingProxyType
+from typing import Protocol
 from uuid import uuid4
 
 from ..domain import (
@@ -117,6 +122,166 @@ class _BorrowedTool:
         return await self.implementation.execute(arguments, context)
 
 
+_ARTIFACT_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z")
+
+
+def _validate_artifact_id(artifact_id: str) -> str:
+    if not isinstance(artifact_id, str) or _ARTIFACT_ID_PATTERN.fullmatch(artifact_id) is None:
+        raise ValueError("artifact_id must match [A-Za-z0-9][A-Za-z0-9_-]{0,79}")
+    return artifact_id
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentArtifactRef:
+    """Immutable reference to a persisted full subagent output."""
+
+    artifact_id: str
+    path: str
+    sha256: str
+    total_chars: int
+
+
+class SubagentArtifactStore(Protocol):
+    """Port for persisting full subagent outputs outside the parent context."""
+
+    def write(self, artifact_id: str, content: str) -> SubagentArtifactRef: ...
+
+    def read(self, artifact_id: str, *, start_char: int = 0, max_chars: int = 4_000) -> str: ...
+
+
+class InMemorySubagentArtifactStore:
+    """Pure offline SubagentArtifactStore for deterministic tests and examples."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, str] = {}
+
+    def write(self, artifact_id: str, content: str) -> SubagentArtifactRef:
+        key = _validate_artifact_id(artifact_id)
+        self._items[key] = content
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        return SubagentArtifactRef(
+            artifact_id=key,
+            path=f"memory://subagent-artifacts/{key}.txt",
+            sha256=digest,
+            total_chars=len(content),
+        )
+
+    def read(self, artifact_id: str, *, start_char: int = 0, max_chars: int = 4_000) -> str:
+        key = _validate_artifact_id(artifact_id)
+        if key not in self._items:
+            raise KeyError(f"unknown subagent artifact: {key}")
+        if type(start_char) is not int or start_char < 0:
+            raise ValueError("start_char must be a non-negative integer")
+        if type(max_chars) is not int or max_chars <= 0:
+            raise ValueError("max_chars must be a positive integer")
+        return self._items[key][start_char : start_char + max_chars]
+
+
+class FileSubagentArtifactStore:
+    """Filesystem SubagentArtifactStore writing UTF-8 artifacts under one root directory."""
+
+    def __init__(self, root: str | Path) -> None:
+        self._root = Path(root).resolve()
+
+    def write(self, artifact_id: str, content: str) -> SubagentArtifactRef:
+        key = _validate_artifact_id(artifact_id)
+        self._root.mkdir(parents=True, exist_ok=True)
+        target = (self._root / f"{key}.txt").resolve()
+        if target.parent != self._root:
+            raise ValueError("artifact path escapes store root")
+        encoded = content.encode("utf-8")
+        target.write_bytes(encoded)
+        return SubagentArtifactRef(
+            artifact_id=key,
+            path=str(target),
+            sha256=hashlib.sha256(encoded).hexdigest(),
+            total_chars=len(content),
+        )
+
+    def read(self, artifact_id: str, *, start_char: int = 0, max_chars: int = 4_000) -> str:
+        key = _validate_artifact_id(artifact_id)
+        if type(start_char) is not int or start_char < 0:
+            raise ValueError("start_char must be a non-negative integer")
+        if type(max_chars) is not int or max_chars <= 0:
+            raise ValueError("max_chars must be a positive integer")
+        target = (self._root / f"{key}.txt").resolve()
+        if target.parent != self._root or not target.is_file():
+            raise FileNotFoundError(f"subagent artifact not found: {key}")
+        text = target.read_text(encoding="utf-8")
+        return text[start_char : start_char + max_chars]
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactHandoffPolicy:
+    """Bounds inline subagent return size and persists full outputs to an artifact store."""
+
+    store: SubagentArtifactStore
+    max_inline_chars: int = 1_600
+
+    def __post_init__(self) -> None:
+        if type(self.max_inline_chars) is not int or self.max_inline_chars <= 0:
+            raise ConfigurationError("max_inline_chars must be a positive integer")
+
+
+class ReadSubagentArtifactTool:
+    """Read-only Tool allowing a parent session to inspect bounded slices of a subagent artifact."""
+
+    def __init__(
+        self,
+        store: SubagentArtifactStore,
+        *,
+        name: str = "read_subagent_artifact",
+        max_read_chars: int = 4_000,
+    ) -> None:
+        if type(max_read_chars) is not int or max_read_chars <= 0:
+            raise ConfigurationError("max_read_chars must be a positive integer")
+        self._store = store
+        self._max_read_chars = max_read_chars
+        self.definition = ToolDefinition(
+            name=name,
+            description="Read a bounded character slice from a persisted subagent artifact.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "artifact_id": {"type": "string", "minLength": 1},
+                    "start_char": {"type": "integer", "minimum": 0},
+                    "max_chars": {"type": "integer", "minimum": 1},
+                },
+                "required": ["artifact_id"],
+                "additionalProperties": False,
+            },
+            side_effects="read",
+            requires_approval=False,
+            retry_safe=True,
+            replay_safe=True,
+        )
+
+    async def execute(self, arguments: JSONObject, context: ToolExecutionContext) -> ToolOutput:
+        del context
+        artifact_id = arguments.get("artifact_id")
+        start_char = arguments.get("start_char", 0)
+        req_max = arguments.get("max_chars", self._max_read_chars)
+        if not isinstance(artifact_id, str) or type(start_char) is not int or type(req_max) is not int:
+            return ToolOutput("Invalid artifact read arguments.", {"error_type": "ValueError"}, is_error=True)
+        bounded = min(req_max, self._max_read_chars)
+        try:
+            excerpt = self._store.read(artifact_id, start_char=start_char, max_chars=bounded)
+        except Exception as error:
+            return ToolOutput(
+                f"Failed to read subagent artifact: {error}",
+                {"error_type": type(error).__name__, "artifact_id": artifact_id},
+                is_error=True,
+            )
+        return ToolOutput(
+            excerpt or "(empty slice)",
+            structured_content={
+                "artifact_id": artifact_id,
+                "start_char": start_char,
+                "returned_chars": len(excerpt),
+            },
+        )
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class RestrictedSubagentFactory:
     """Application-owned immutable selection; each run owns only a local Runtime.
@@ -131,6 +296,7 @@ class RestrictedSubagentFactory:
     side_effects: ToolSideEffects
     max_depth: int
     max_steps: int
+    artifact_handoff: ArtifactHandoffPolicy | None
 
     def __init__(
         self, parent: AgentComponents, *,
@@ -138,6 +304,7 @@ class RestrictedSubagentFactory:
         default_profile: str | None = None,
         side_effects: ToolSideEffects = "read",
         max_depth: int = 1, max_steps: int = 4,
+        artifact_handoff: ArtifactHandoffPolicy | None = None,
     ) -> None:
         if not isinstance(parent, AgentComponents):
             raise TypeError("subagent factory requires resolved AgentComponents")
@@ -164,6 +331,9 @@ class RestrictedSubagentFactory:
         object.__setattr__(self, "side_effects", side_effects)
         object.__setattr__(self, "max_depth", max_depth)
         object.__setattr__(self, "max_steps", max_steps)
+        if artifact_handoff is not None and not isinstance(artifact_handoff, ArtifactHandoffPolicy):
+            raise ConfigurationError("artifact_handoff must be an ArtifactHandoffPolicy or None")
+        object.__setattr__(self, "artifact_handoff", artifact_handoff)
 
     def derive(self, profile_name: str, max_steps: int | None = None) -> AgentComponents:
         """Resolve a restricted spec without copying any parent transcript."""
@@ -233,10 +403,27 @@ class RestrictedSubagentFactory:
         async with runtime:
             result = await runtime.run(child_id, prompt)
             scope.ensure_active()
-            return ToolOutput(result.message.content, structured_content={
+            raw_content = result.message.content
+            structured: dict[str, object] = {
                 "child_session_id": child_id, "profile": profile,
                 "usage": asdict(result.usage) if result.usage is not None else None,
-            })
+            }
+            returned_content = raw_content
+            handoff = self.artifact_handoff
+            if handoff is not None and len(raw_content) > handoff.max_inline_chars:
+                ref = handoff.store.write(child_id, raw_content)
+                preview = raw_content[: handoff.max_inline_chars].rstrip()
+                meta = json.dumps(asdict(ref), ensure_ascii=False, sort_keys=True)
+                returned_content = (
+                    f"{preview}\n\n"
+                    f"[subagent artifact persisted] {meta}\n"
+                    "Full subagent output was written to the artifact store to keep "
+                    "the parent context compact. Use read_subagent_artifact only if "
+                    "exact verbatim details are needed."
+                )
+                structured["artifact"] = asdict(ref)
+                structured["inline_truncated"] = True
+            return ToolOutput(returned_content, structured_content=structured)
 
 
 class SubagentTool:
