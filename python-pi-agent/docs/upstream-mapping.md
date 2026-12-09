@@ -183,3 +183,8 @@ pydicom 的 pytest 兼容配方属于任务环境准备，复用已有 TaskEnvir
 ## Programmatic Tool Calling 只读脚本编排（ADR 0065）
 
 对应 MiniMax Code 的默认 PTC（QuickJS Wasm `run_code`）与 Anthropic Code Mode 上游降噪思想。本项目不引入 JS/Wasm 原生二进制依赖，也不修改 `runtime/loop.py`，而是作为标准 `Tool` 端口（`tools/ptc.py::PtcScriptTool`）复用既有 `ProcessSandbox(mode="read-only")` 与 `DeclaredSideEffectGate` 边界，首版限定只读探索并保留写入操作走显式工具与审批。见 ADR 0065、第 64 章、示例 66。
+
+
+## 跨域基座适配与可审计解决证据链（ADR 0068）
+
+对应 τ²-bench（Sierra Research）的 `reward_basis=["DB"]` 确定性状态哈希判分与原生 `pass^k` 一致性指标，以及 arXiv:2512.08296 中“有无集中/独立验证节点”的核心对照。固定上游 Pi commit 与编码助手场景紧密结合；本项目通过仅依赖 `pi_agent_py.api` 的 `evaluation/domains/tau2_retail/` 适配器证明基座与业务域解耦，并将 durable event log 转化为可对账的 `ResolutionEvidenceBundle`。见 ADR 0068、第 67 章、示例 71。

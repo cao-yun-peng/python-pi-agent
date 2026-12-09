@@ -209,3 +209,9 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
 | 对抗提前交卷与自我评分偏差；默认失败（fail-closed）；干净上下文只读独立验证 + 确定性补丁卫生检查 + 有界返工；子 Agent 产物落盘隔离 | `application/verification.py`（`check_patch_review_ready`、`parse_verifier_verdict`、`FreshContextVerifier`、`run_with_fresh_verifier`）；`application/subagents.py`（`ArtifactHandoffPolicy`、`SubagentArtifactStore`、`ReadSubagentArtifactTool`） | `test_fresh_verifier`、`test_subagent_artifacts`、`test_subagents`、`test_architecture` | [第 66 章](../tutorials/66-fresh-context-verification.md)、示例 69/70、ADR 0067；能说明为何独立验证器必须隔离父对话历史、确定性卫生检查为何要覆盖模型自评，以及产物落盘如何阻断子 Agent 原始探索报告污染主上下文 |
+
+## 跨域基座验证与可审计解决证据链（ADR 0068）
+
+| 理论 | 实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|
+| 严格经公开 API 迁移非编码业务域；确定性 DB 终态哈希判分（`reward_basis=["DB"]`）；幽灵解决计量治理；`pass^k` 与独立验证协调开销权衡 | `evaluation/domains/tau2_retail/domain_env.py`（`RetailDatabase`、`RecordingApprovalPolicy`、`build_retail_tools`）与 `harness.py`（`ResolutionEvidenceBundle`、`run_retail_ticket`、`compare_retail_arms`） | `test_tau2_domain_adapter`（AST 公开 API 导入守卫、幽灵解决检出、可审计证据链对账、`t0` vs `t1` 与 `pass^k`） | [第 67 章](../tutorials/67-domain-portability-and-auditable-outcomes.md)、示例 71、ADR 0068；能证明不改核心代码即可接入带副作用业务域，用 durable log 量化幽灵解决率，并权衡验证器增益与协调开销 |
