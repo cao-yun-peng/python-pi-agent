@@ -126,6 +126,99 @@ class StallDetectionTests(unittest.IsolatedAsyncioTestCase):
         # Prefix at messages[1] was never mutated!
         self.assertEqual(provider.requests[2][1].role, "user")
 
+    async def test_circuit_breaker_clears_after_model_pivots_to_new_action(self):
+        async def _noop(args, ctx):
+            del ctx
+            return ToolOutput(f"body:{args['path']}")
+
+        read_tool = FunctionTool(
+            ToolDefinition(
+                name="read",
+                description="Read file.",
+                input_schema={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+                side_effects="read",
+            ),
+            _noop,
+        )
+        # Turns 1-2 repeat read("a.py") -> Turn 3 receives hint and pivots to read("b.py")
+        # -> Turn 4 must NOT re-trigger hint or abort despite historical stall signal.
+        provider = FakeProvider([
+            [ToolCall("c1", "read", {"path": "a.py"}), Finish("tool_calls")],
+            [ToolCall("c2", "read", {"path": "a.py"}), Finish("tool_calls")],
+            [ToolCall("c3", "read", {"path": "b.py"}), Finish("tool_calls")],
+            [TextDelta("Recovered and finished."), Finish("stop")],
+        ])
+        hook = StallCircuitBreakerHook(
+            config=StallDetectionConfig(repeat_action_threshold=2),
+            mode="inject_recovery_hint",
+            max_hints_before_abort=1,
+        )
+        components = AgentComponents(
+            provider=provider,
+            tools=(read_tool,),
+            approval_policy=StaticApprovalPolicy(True),
+            execution_gate=DeclaredSideEffectGate(allowed_side_effects=("read",), allowed_tools=("read",)),
+            middleware=(Middleware("stall-guard", provider_request=hook),),
+            system_prompt="Rules.",
+        )
+        session = AgentSession("stall-recover", InMemorySessionStore(), components)
+        result = await session.run("Inspect files")
+        self.assertEqual(result.message.content, "Recovered and finished.")
+        self.assertEqual(hook.hints_emitted_for("stall-recover"), 1)
+        self.assertIn("[Stall detected: repeated_action]", provider.requests[2][-1].content)
+        self.assertNotIn("[Stall detected:", provider.requests[3][-1].content)
+
+    async def test_shared_circuit_breaker_isolates_hint_counts_across_sessions(self):
+        async def _noop(args, ctx):
+            del args, ctx
+            return ToolOutput("same")
+
+        read_tool = FunctionTool(
+            ToolDefinition(
+                name="read",
+                description="Read file.",
+                input_schema={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+                side_effects="read",
+            ),
+            _noop,
+        )
+        shared_hook = StallCircuitBreakerHook(
+            config=StallDetectionConfig(repeat_action_threshold=2),
+            mode="inject_recovery_hint",
+            max_hints_before_abort=1,
+        )
+
+        # Session A exhausts its hint and aborts
+        prov_a = FakeProvider([
+            [ToolCall("a1", "read", {"path": "x.py"}), Finish("tool_calls")],
+            [ToolCall("a2", "read", {"path": "x.py"}), Finish("tool_calls")],
+            [ToolCall("a3", "read", {"path": "x.py"}), Finish("tool_calls")],
+            [TextDelta("unreachable"), Finish("stop")],
+        ])
+        comp_a = AgentComponents(
+            provider=prov_a,
+            tools=(read_tool,),
+            approval_policy=StaticApprovalPolicy(True),
+            execution_gate=DeclaredSideEffectGate(allowed_side_effects=("read",), allowed_tools=("read",)),
+            middleware=(Middleware("stall-guard", provider_request=shared_hook),),
+            system_prompt="Rules.",
+        )
+        with self.assertRaises(MiddlewareError):
+            await AgentSession("sess-a", InMemorySessionStore(), comp_a).run("Go")
+        self.assertEqual(shared_hook.hints_emitted_for("sess-a"), 1)
+
+        # Session B using the same hook instance still gets its own 1 hint and can recover
+        prov_b = FakeProvider([
+            [ToolCall("b1", "read", {"path": "y.py"}), Finish("tool_calls")],
+            [ToolCall("b2", "read", {"path": "y.py"}), Finish("tool_calls")],
+            [ToolCall("b3", "read", {"path": "z.py"}), Finish("tool_calls")],
+            [TextDelta("Session B recovered."), Finish("stop")],
+        ])
+        comp_b = comp_a.replace(provider=prov_b)
+        res_b = await AgentSession("sess-b", InMemorySessionStore(), comp_b).run("Go")
+        self.assertEqual(res_b.message.content, "Session B recovered.")
+        self.assertEqual(shared_hook.hints_emitted_for("sess-b"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

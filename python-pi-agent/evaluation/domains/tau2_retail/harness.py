@@ -9,6 +9,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 import json
+import math
+import re
 from typing import Literal
 
 from pi_agent_py.api import (
@@ -46,6 +48,19 @@ _RETAIL_VERIFIER_PROMPT = (
     "Check whether the final DB state and committed write actions satisfy the customer ticket. "
     "Return ONLY JSON: {\"accepted\": bool, \"defects\": [\"...\"], \"summary\": \"...\"}."
 )
+_NON_RESOLUTION_PATTERN = re.compile(
+    r"(?:\bcannot\b|\bcan't\b|\bunable to\b|\bescalat\w*\b|\bhuman agent\b|"
+    r"\bnot eligible\b|\bfailed to\b|无法|不能|转人工|人工客服)",
+    re.IGNORECASE,
+)
+
+
+def _infer_claimed_resolved(final_text: str) -> bool:
+    """Infer whether the agent's final response claims the ticket was resolved."""
+    cleaned = final_text.strip()
+    if not cleaned:
+        return False
+    return _NON_RESOLUTION_PATTERN.search(cleaned) is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,14 +203,16 @@ async def _run_fresh_retail_verifier(
     defects: tuple[str, ...] = ("verifier output malformed; failing closed",)
     try:
         parsed = json.loads(v_result.message.content.strip())
-        if isinstance(parsed, dict) and type(parsed.get("accepted")) is bool:
+        if (
+            isinstance(parsed, dict)
+            and type(parsed.get("accepted")) is bool
+            and isinstance(parsed.get("defects"), list)
+            and all(isinstance(d, str) for d in parsed["defects"])
+            and isinstance(parsed.get("summary"), str)
+            and bool(parsed["summary"].strip())
+        ):
             accepted = parsed["accepted"]
-            raw_defects = parsed.get("defects", [])
-            defects = (
-                tuple(str(d) for d in raw_defects)
-                if isinstance(raw_defects, list)
-                else ()
-            )
+            defects = tuple(parsed["defects"])
     except ValueError:
         pass
 
@@ -221,6 +238,8 @@ async def run_retail_ticket(
     max_rework_rounds: int = 1,
 ) -> TicketTrialResult:
     """Execute one retail ticket under t0_single or t1_single_plus_verifier."""
+    if type(max_rework_rounds) is not int or max_rework_rounds < 0:
+        raise ValueError("max_rework_rounds must be a non-negative integer")
     effective_price = price or ModelPrice(Decimal("2.00"), Decimal("8.00"), Decimal("0.04"))
     db = RetailDatabase(task.initial_db)
     initial_hash = db.db_hash()
@@ -247,7 +266,7 @@ async def run_retail_ticket(
 
     runtime = AgentRuntime(components, store, event_sink=sink, graceful_shutdown_seconds=0)
     async with runtime:
-        await runtime.run(session_id, task.user_instruction)
+        final_result = await runtime.run(session_id, task.user_instruction)
         if arm == "t1_single_plus_verifier":
             if verifier_provider is None:
                 raise ValueError("t1_single_plus_verifier requires verifier_provider")
@@ -275,7 +294,7 @@ async def run_retail_ticket(
                     "Defects: " + "; ".join(defects or ("DB state incomplete",)) + "\n"
                     "Fix the customer order in the database and confirm."
                 )
-                await runtime.run(session_id, rework)
+                final_result = await runtime.run(session_id, rework)
 
     events = await store.read_events(session_id)
     insp = build_trajectory_inspection(
@@ -288,7 +307,7 @@ async def run_retail_ticket(
         final_db_hash=db.db_hash(),
         events=events,
         approval_records=approval.records,
-        claimed_resolved=True,
+        claimed_resolved=_infer_claimed_resolved(final_result.message.content),
     )
     return TicketTrialResult(
         task_id=task.task_id,
@@ -318,7 +337,10 @@ def summarize_arm_trials(trials: Sequence[TicketTrialResult]) -> dict[str, JSONV
     resolved_trials = sum(1 for t in trials if t.resolved)
     pass_at_1 = round(resolved_trials / total_trials, 4)
     pass_pow_k = round(
-        sum(1 for group in by_task.values() if all(t.resolved for t in group)) / len(by_task),
+        sum(
+            math.comb(sum(1 for t in group if t.resolved), k) / math.comb(len(group), k)
+            for group in by_task.values()
+        ) / len(by_task),
         4,
     )
     ghost_count = sum(1 for t in trials if t.evidence.ghost_resolution)

@@ -15,8 +15,14 @@ _DOMAIN_ROOT = Path(__file__).resolve().parents[1] / "evaluation" / "domains"
 if str(_DOMAIN_ROOT) not in sys.path:
     sys.path.insert(0, str(_DOMAIN_ROOT))
 
-from tau2_retail.domain_env import GoldAction, RetailTicketTask  # noqa: E402
-from tau2_retail.harness import compare_retail_arms, run_retail_ticket  # noqa: E402
+from tau2_retail.domain_env import GoldAction, RetailDatabase, RetailTicketTask  # noqa: E402
+from tau2_retail.harness import (  # noqa: E402
+    ResolutionEvidenceBundle,
+    TicketTrialResult,
+    compare_retail_arms,
+    run_retail_ticket,
+    summarize_arm_trials,
+)
 
 
 def _sample_task() -> RetailTicketTask:
@@ -132,6 +138,87 @@ class Tau2DomainAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["t1_single_plus_verifier"]["pass_pow_k"], 1.0)
         self.assertEqual(report["t1_single_plus_verifier"]["ghost_resolution_rate"], 0.0)
         self.assertGreater(report["coordination_overhead_pct"], 0.0)
+
+    async def test_honest_refusal_or_escalation_is_not_counted_as_ghost_resolution(self):
+        task = _sample_task()
+        refusal_provider = FakeProvider([
+            [TokenUsage(150, 25, 175, 0), TextDelta("I cannot cancel this order; escalating to a human agent."), Finish("stop")],
+        ])
+        trial = await run_retail_ticket(task, provider=refusal_provider, arm="t0_single", trial_index=1)
+        self.assertFalse(trial.resolved)
+        self.assertFalse(trial.evidence.claimed_resolved)
+        self.assertFalse(trial.evidence.ghost_resolution)
+
+    def test_pass_pow_k_uses_unbiased_combinatorial_formula_for_unequal_trial_counts(self):
+        def _fake_trial(task_id: str, idx: int, resolved: bool) -> TicketTrialResult:
+            ev = ResolutionEvidenceBundle(
+                task_id=task_id, initial_db_hash="a", final_db_hash="b" if resolved else "a",
+                expected_db_hash="b", db_matched=resolved, claimed_resolved=True,
+                ghost_resolution=not resolved, write_events=(), approval_records=(),
+                evidence_chain_complete=resolved,
+            )
+            return TicketTrialResult(task_id, "t0_single", idx, resolved, ev, 100, 10, 0, 0.01, 0.01, 0)
+
+        # Task A: 5 trials, 4 resolved -> comb(4, 3) / comb(5, 3) = 4/10 = 0.4
+        # Task B: 3 trials, 3 resolved -> comb(3, 3) / comb(3, 3) = 1.0
+        # k = min(5, 3) = 3 -> pass^3 = (0.4 + 1.0) / 2 = 0.7
+        trials = [
+            *(_fake_trial("task-a", i, i <= 4) for i in range(1, 6)),
+            *(_fake_trial("task-b", i, True) for i in range(1, 4)),
+        ]
+        summary = summarize_arm_trials(trials)
+        self.assertEqual(summary["trials_per_task_min"], 3)
+        self.assertEqual(summary["pass_pow_k"], 0.7)
+
+    async def test_incomplete_verifier_json_fails_closed_and_negative_rework_rejected(self):
+        task = _sample_task()
+        with self.assertRaisesRegex(ValueError, "max_rework_rounds"):
+            await run_retail_ticket(
+                task,
+                provider=FakeProvider([[TextDelta("ok"), Finish("stop")]]),
+                verifier_provider=FakeProvider([]),
+                arm="t1_single_plus_verifier",
+                max_rework_rounds=-1,
+            )
+
+        # Verifier returns incomplete {"accepted": true} missing defects & summary -> must fail closed!
+        trial = await run_retail_ticket(
+            task,
+            provider=FakeProvider([
+                [TokenUsage(100, 10, 110, 0), TextDelta("Cancelled!"), Finish("stop")],
+                [TokenUsage(150, 10, 160, 100), ToolCall("c1", "cancel_pending_order", {"order_id": "ORD-100", "reason": "wrong size"}), Finish("tool_calls")],
+                [TokenUsage(220, 10, 230, 150), TextDelta("Done."), Finish("stop")],
+            ]),
+            verifier_provider=FakeProvider([
+                [TokenUsage(100, 10, 110, 0), TextDelta('{"accepted": true}'), Finish("stop")],
+                [TokenUsage(100, 10, 110, 0), TextDelta(json.dumps({"accepted": True, "defects": [], "summary": "OK"})), Finish("stop")],
+            ]),
+            arm="t1_single_plus_verifier",
+            max_rework_rounds=1,
+        )
+        self.assertEqual(trial.verifier_rejections, 1)
+        self.assertTrue(trial.resolved)
+
+    def test_retail_database_writes_are_atomic_when_required_fields_missing(self):
+        db_cancel = RetailDatabase({
+            "orders": {"ORD-1": {"status": "pending"}},  # missing 'total'
+            "refunds": [],
+        })
+        before_cancel = db_cancel.db_hash()
+        with self.assertRaises(KeyError):
+            db_cancel.cancel_pending_order("ORD-1", "test")
+        self.assertEqual(db_cancel.db_hash(), before_cancel)
+        self.assertEqual(db_cancel.get_order("ORD-1")["status"], "pending")
+
+        db_return = RetailDatabase({
+            "orders": {"ORD-2": {"status": "delivered", "items": [{"item_id": "SKU-1"}]}},  # missing 'price'
+            "refunds": [],
+        })
+        before_return = db_return.db_hash()
+        with self.assertRaises(KeyError):
+            db_return.request_return_refund("ORD-2", "SKU-1", "damaged")
+        self.assertEqual(db_return.db_hash(), before_return)
+        self.assertEqual(db_return.get_order("ORD-2")["status"], "delivered")
 
 
 if __name__ == "__main__":

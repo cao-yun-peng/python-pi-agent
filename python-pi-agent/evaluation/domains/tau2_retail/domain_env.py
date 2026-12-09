@@ -60,10 +60,13 @@ class RetailDatabase:
         order = orders[order_id]
         if order.get("status") != "pending":
             raise ValueError(f"only pending orders can be cancelled (current: {order.get('status')})")
+        if "total" not in order:
+            raise KeyError(f"order missing required 'total' field: {order_id}")
+        amount = order["total"]
         order["status"] = "cancelled"
         order["cancel_reason"] = reason
         refunds = self._state.setdefault("refunds", [])
-        refunds.append({"order_id": order_id, "amount": order["total"], "reason": reason})
+        refunds.append({"order_id": order_id, "amount": amount, "reason": reason})
         return deepcopy(order)
 
     def request_return_refund(self, order_id: str, item_id: str, reason: str) -> dict[str, Any]:
@@ -76,9 +79,12 @@ class RetailDatabase:
         item = next((i for i in order.get("items", []) if i.get("item_id") == item_id), None)
         if item is None:
             raise KeyError(f"item not found in order: {item_id}")
+        if "price" not in item:
+            raise KeyError(f"item missing required 'price' field: {item_id}")
+        price = item["price"]
         order["status"] = "return_requested"
         refunds = self._state.setdefault("refunds", [])
-        refunds.append({"order_id": order_id, "item_id": item_id, "amount": item["price"], "reason": reason})
+        refunds.append({"order_id": order_id, "item_id": item_id, "amount": price, "reason": reason})
         return deepcopy(order)
 
     def update_shipping_address(self, order_id: str, address: str) -> dict[str, Any]:

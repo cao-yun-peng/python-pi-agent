@@ -71,10 +71,12 @@ class StallReport:
     signals: tuple[StallSignal, ...]
     first_stall_turn: int | None
     evaluated_steps: int
+    currently_stalled: bool = False
 
     def to_dict(self) -> dict[str, JSONValue]:
         return {
             "stalled": self.stalled,
+            "currently_stalled": self.currently_stalled,
             "first_stall_turn": self.first_stall_turn,
             "evaluated_steps": self.evaluated_steps,
             "signals": [signal.to_dict() for signal in self.signals],
@@ -240,11 +242,13 @@ def detect_stall_from_messages(
                     )
 
     first_turn = min((s.turn_index for s in signals), default=None)
+    currently_stalled = bool(steps) and any(s.turn_index == len(steps) for s in signals)
     return StallReport(
         stalled=bool(signals),
         signals=tuple(signals),
         first_stall_turn=first_turn,
         evaluated_steps=len(steps),
+        currently_stalled=currently_stalled,
     )
 
 
@@ -278,7 +282,7 @@ class StallCircuitBreakerHook:
         self._config = config or StallDetectionConfig()
         self._mode = mode
         self._max_hints_before_abort = max_hints_before_abort
-        self._hints_emitted = 0
+        self._hints_by_scope: dict[tuple[str | None, str | None], int] = {}
         self._last_report: StallReport | None = None
 
     @property
@@ -287,27 +291,37 @@ class StallCircuitBreakerHook:
 
     @property
     def hints_emitted(self) -> int:
-        return self._hints_emitted
+        return sum(self._hints_by_scope.values())
+
+    def hints_emitted_for(self, session_id: str | None, run_id: str | None = None) -> int:
+        if run_id is not None:
+            return self._hints_by_scope.get((session_id, run_id), 0)
+        return sum(
+            count for (sid, _), count in self._hints_by_scope.items()
+            if sid == session_id
+        )
 
     async def prepare(
         self,
         context: ProviderRequestContext,
         plan: ContextPlan,
     ) -> ContextPlan:
-        del context
         report = detect_stall_from_messages(plan.messages, config=self._config)
         self._last_report = report
-        if not report.stalled:
+        if not report.currently_stalled:
             return plan
-        latest = report.signals[-1]
+        current_signals = [s for s in report.signals if s.turn_index == report.evaluated_steps]
+        latest = current_signals[-1]
+        scope_key = (context.session_id, context.run_id)
+        emitted = self._hints_by_scope.get(scope_key, 0)
         if self._mode == "abort" or (
             self._max_hints_before_abort is not None
-            and self._hints_emitted >= self._max_hints_before_abort
+            and emitted >= self._max_hints_before_abort
         ):
             raise AgentLoopLimitError(
                 f"stall circuit breaker aborted run ({latest.reason}): {latest.evidence}"
             )
-        self._hints_emitted += 1
+        self._hints_by_scope[scope_key] = emitted + 1
         hint = (
             f"[Stall detected: {latest.reason}] {latest.evidence}. "
             "Stop repeating the same action; re-read diagnostics, change hypothesis, or summarize blockers."
