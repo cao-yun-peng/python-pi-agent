@@ -9,6 +9,7 @@ limits and grading stay fixed, so differences between arms are attributable.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -16,7 +17,10 @@ from types import MappingProxyType
 from typing import Literal, cast
 
 from ...context.compaction import ModelCompactionStrategy, TokenThresholdCompactionPolicy
-from ...context.observation_masking import ObservationMaskingContextStrategy
+from ...context.observation_masking import (
+    CacheEconomicsPolicy,
+    ObservationMaskingContextStrategy,
+)
 from ...context.strategies import FullHistoryContextStrategy, TokenBudgetContextStrategy
 from ...domain import Message, ModelStreamEvent, ProviderRequestContext, TokenUsage, ToolDefinition
 from ...observability.events import make_agent_event
@@ -30,6 +34,7 @@ _DEFAULT_TOKEN_BUDGET = 24_000
 _RECORD_KEYS = frozenset({
     "name", "feedback_placement", "context_mode", "token_budget",
     "mask_keep_recent_turns", "mask_min_content_chars", "mask_stride",
+    "mask_cache_read_ratio", "mask_expected_steps", "mask_force_fold_tokens",
     "compaction_token_threshold", "compaction_keep_recent_turns",
 })
 
@@ -67,6 +72,9 @@ class EvaluationVariant:
     mask_keep_recent_turns: int = 4
     mask_min_content_chars: int = 800
     mask_stride: int = 5
+    mask_cache_read_ratio: float | None = None
+    mask_expected_steps: int | None = None
+    mask_force_fold_tokens: int | None = None
     compaction_token_threshold: int | None = None
     compaction_keep_recent_turns: int = 1
 
@@ -79,12 +87,24 @@ class EvaluationVariant:
         _positive_int(self.mask_keep_recent_turns, "mask_keep_recent_turns")
         _non_negative_int(self.mask_min_content_chars, "mask_min_content_chars")
         _positive_int(self.mask_stride, "mask_stride")
+        if self.mask_cache_read_ratio is not None and (
+            isinstance(self.mask_cache_read_ratio, bool)
+            or not isinstance(self.mask_cache_read_ratio, (int, float))
+            or not math.isfinite(self.mask_cache_read_ratio)
+            or self.mask_cache_read_ratio <= 0.0
+            or self.mask_cache_read_ratio > 1.0
+        ):
+            raise ValueError("mask_cache_read_ratio must be a finite number in (0, 1]")
+        _optional_positive_int(self.mask_expected_steps, "mask_expected_steps")
+        _optional_positive_int(self.mask_force_fold_tokens, "mask_force_fold_tokens")
         _optional_positive_int(self.compaction_token_threshold, "compaction_token_threshold")
         _positive_int(self.compaction_keep_recent_turns, "compaction_keep_recent_turns")
         if self.context_mode == "token_budget" and self.token_budget is None:
             raise ValueError("token_budget mode requires token_budget")
         if self.context_mode == "auto_compaction" and self.compaction_token_threshold is None:
             raise ValueError("auto_compaction mode requires compaction_token_threshold")
+        if self.mask_cache_read_ratio is not None and self.context_mode != "observation_masking":
+            raise ValueError("mask_cache_read_ratio requires observation_masking mode")
 
     @property
     def is_baseline(self) -> bool:
@@ -99,10 +119,20 @@ class EvaluationVariant:
             assert self.token_budget is not None
             return TokenBudgetContextStrategy(self.token_budget)
         if self.context_mode == "observation_masking":
+            economics = (
+                CacheEconomicsPolicy(
+                    cache_read_ratio=self.mask_cache_read_ratio,
+                    expected_total_steps=self.mask_expected_steps or 30,
+                    force_fold_above_tokens=self.mask_force_fold_tokens,
+                )
+                if self.mask_cache_read_ratio is not None
+                else None
+            )
             return ObservationMaskingContextStrategy(
                 keep_recent_turns=self.mask_keep_recent_turns,
                 min_content_chars=self.mask_min_content_chars,
                 mask_stride=self.mask_stride,
+                cache_economics=economics,
             )
         return FullHistoryContextStrategy()
 
@@ -129,6 +159,9 @@ class EvaluationVariant:
             "mask_keep_recent_turns": self.mask_keep_recent_turns,
             "mask_min_content_chars": self.mask_min_content_chars,
             "mask_stride": self.mask_stride,
+            "mask_cache_read_ratio": self.mask_cache_read_ratio,
+            "mask_expected_steps": self.mask_expected_steps,
+            "mask_force_fold_tokens": self.mask_force_fold_tokens,
             "compaction_token_threshold": self.compaction_token_threshold,
             "compaction_keep_recent_turns": self.compaction_keep_recent_turns,
         }
@@ -154,6 +187,9 @@ class EvaluationVariant:
             mask_keep_recent_turns=record["mask_keep_recent_turns"],
             mask_min_content_chars=record["mask_min_content_chars"],
             mask_stride=record["mask_stride"],
+            mask_cache_read_ratio=record["mask_cache_read_ratio"],
+            mask_expected_steps=record["mask_expected_steps"],
+            mask_force_fold_tokens=record["mask_force_fold_tokens"],
             compaction_token_threshold=record["compaction_token_threshold"],
             compaction_keep_recent_turns=record["compaction_keep_recent_turns"],
         )
@@ -198,6 +234,23 @@ class EvaluationVariant:
         return cls("g4_observation_masking", feedback_placement="late_only_tail",
                    context_mode="observation_masking")
 
+    @classmethod
+    def g5_mask_stride_1(cls) -> EvaluationVariant:
+        return cls("g5_mask_stride_1", feedback_placement="late_only_tail",
+                   context_mode="observation_masking", mask_stride=1)
+
+    @classmethod
+    def g6_cache_aware_masking(cls) -> EvaluationVariant:
+        return cls(
+            "g6_cache_aware_masking",
+            feedback_placement="late_only_tail",
+            context_mode="observation_masking",
+            mask_stride=1,
+            mask_cache_read_ratio=0.02,
+            mask_expected_steps=30,
+            mask_force_fold_tokens=_DEFAULT_TOKEN_BUDGET,
+        )
+
 
 EVALUATION_VARIANTS = MappingProxyType({
     variant.name: variant for variant in (
@@ -206,6 +259,8 @@ EVALUATION_VARIANTS = MappingProxyType({
         EvaluationVariant.g2_sliding_budget(),
         EvaluationVariant.g3_auto_compaction(),
         EvaluationVariant.g4_observation_masking(),
+        EvaluationVariant.g5_mask_stride_1(),
+        EvaluationVariant.g6_cache_aware_masking(),
     )
 })
 

@@ -459,5 +459,107 @@ class ObservationMaskingInspectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(inspection.turns[3].prefix_change_reason, "observation_masking")
 
 
+class CacheEconomicsMaskingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_evaluate_fold_economics_across_discount_tiers(self):
+        from decimal import Decimal
+        from pi_agent_py.context.observation_masking import (
+            CacheEconomicsPolicy,
+            evaluate_fold_economics,
+        )
+
+        # 1x no discount: zero break cost -> folds whenever remaining turns > 0.
+        no_disc = CacheEconomicsPolicy.from_prices(
+            input_price=Decimal("2"), cached_input_price=Decimal("2"), expected_total_steps=20,
+        )
+        d1 = evaluate_fold_economics(
+            no_disc, freed_tokens=500, invalidated_suffix_tokens=5_000,
+            total_history_tokens=6_000, step_count=5,
+        )
+        self.assertTrue(d1.should_fold)
+        self.assertEqual(d1.reason, "net_positive")
+        self.assertEqual(d1.break_cost_units, 0.0)
+
+        # 50x discount (ratio=0.02): break cost dominates when freed << suffix.
+        high_disc = CacheEconomicsPolicy.from_prices(
+            input_price=Decimal("2"), cached_input_price=Decimal("0.04"),
+            expected_total_steps=20, force_fold_above_tokens=15_000,
+        )
+        d2 = evaluate_fold_economics(
+            high_disc, freed_tokens=500, invalidated_suffix_tokens=5_000,
+            total_history_tokens=6_000, step_count=10,
+        )
+        self.assertFalse(d2.should_fold)
+        self.assertEqual(d2.reason, "cache_protected")
+        self.assertGreater(d2.break_cost_units, d2.expected_savings_units)
+
+        # Hard ceiling overrides cache protection to prevent context overflow.
+        d3 = evaluate_fold_economics(
+            high_disc, freed_tokens=500, invalidated_suffix_tokens=5_000,
+            total_history_tokens=16_000, step_count=10,
+        )
+        self.assertTrue(d3.should_fold)
+        self.assertEqual(d3.reason, "hard_ceiling")
+
+        # Zero freed tokens never folds.
+        d4 = evaluate_fold_economics(
+            no_disc, freed_tokens=0, invalidated_suffix_tokens=0,
+            total_history_tokens=6_000, step_count=5,
+        )
+        self.assertFalse(d4.should_fold)
+        self.assertEqual(d4.reason, "no_savings")
+
+    async def test_strategy_protects_prefix_at_50x_and_folds_at_1x_or_ceiling(self):
+        from pi_agent_py.context.observation_masking import CacheEconomicsPolicy
+
+        # At 50x discount (0.02) and near horizon, strategy protects prefix instead of rolling-folding.
+        protected = ObservationMaskingContextStrategy(
+            keep_recent_turns=1, min_content_chars=100, mask_stride=1,
+            cache_economics=CacheEconomicsPolicy(
+                cache_read_ratio=0.02, expected_total_steps=10, force_fold_above_tokens=50_000,
+            ),
+        )
+        p4 = await protected.prepare(_history(4))
+        p5 = await protected.prepare(_history(5))
+        self.assertEqual(_folded_steps(p4.messages), set())
+        self.assertEqual(_folded_steps(p5.messages), set())
+        self.assertEqual(p5.messages[: len(p4.messages)], p4.messages)
+        assert protected.last_decision is not None
+        self.assertEqual(protected.last_decision.reason, "cache_protected")
+
+        # Same history at 1x (no cache discount) folds immediately.
+        eager = ObservationMaskingContextStrategy(
+            keep_recent_turns=1, min_content_chars=100, mask_stride=1,
+            cache_economics=CacheEconomicsPolicy(
+                cache_read_ratio=1.0, expected_total_steps=10,
+            ),
+        )
+        e4 = await eager.prepare(_history(4))
+        self.assertEqual(_folded_steps(e4.messages), {0, 1, 2})
+        assert eager.last_decision is not None
+        self.assertEqual(eager.last_decision.reason, "net_positive")
+
+        # Same history at 50x with tight hard ceiling forces fold.
+        capped = ObservationMaskingContextStrategy(
+            keep_recent_turns=1, min_content_chars=100, mask_stride=1,
+            cache_economics=CacheEconomicsPolicy(
+                cache_read_ratio=0.02, expected_total_steps=10, force_fold_above_tokens=500,
+            ),
+        )
+        c4 = await capped.prepare(_history(4))
+        self.assertEqual(_folded_steps(c4.messages), {0, 1, 2})
+        assert capped.last_decision is not None
+        self.assertEqual(capped.last_decision.reason, "hard_ceiling")
+
+    def test_invalid_cache_economics_policy_rejected(self):
+        from pi_agent_py.context.observation_masking import CacheEconomicsPolicy
+
+        with self.assertRaises(ValueError):
+            CacheEconomicsPolicy(cache_read_ratio=0.0)
+        with self.assertRaises(ValueError):
+            CacheEconomicsPolicy(cache_read_ratio=1.5)
+        with self.assertRaises(ValueError):
+            CacheEconomicsPolicy.from_prices(input_price=2.0, cached_input_price=3.0)
+
+
 if __name__ == "__main__":
     unittest.main()

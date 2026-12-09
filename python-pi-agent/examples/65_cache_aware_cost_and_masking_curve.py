@@ -24,6 +24,10 @@ from decimal import Decimal
 import json
 
 from pi_agent_py.application.evaluation.workflow import BudgetFeedback
+from pi_agent_py.context.observation_masking import (
+    CacheEconomicsPolicy,
+    ObservationMaskingContextStrategy,
+)
 from pi_agent_py.domain import (
     ContextPlan,
     DurableSessionEvent,
@@ -208,7 +212,95 @@ async def run_demo() -> dict[str, object]:
             "cache_aware_cost_savings_pct": savings_pct,
         }
     comparison["tiers"] = tier_results
+    comparison["masking_curve"] = await _masking_tradeoff_curve(tiers)
     return comparison
+
+
+async def _masking_tradeoff_curve(
+    tiers: dict[str, ModelPrice],
+) -> dict[str, object]:
+    """Simulate 12-turn read-heavy history comparing stride=1, stride=5, and cache-aware."""
+    history: list[Message] = [
+        Message("system", "You are a disciplined coding agent."),
+        Message("user", "Inspect 12 modules and fix the parser bug."),
+    ]
+    turn_histories: list[tuple[Message, ...]] = []
+    for step in range(12):
+        cid = f"m{step}"
+        history.append(Message("assistant", "", tool_calls=(ToolCall(cid, "read", {"path": f"m{step}.py"}),)))
+        history.append(Message(
+            "tool",
+            f"# module {step}\n" + ("value = 1234567890\n" * 160),
+            tool_call_id=cid,
+            tool_name="read",
+            structured_content={"path": f"m{step}.py", "total_lines": 161},
+        ))
+        turn_histories.append(tuple(history))
+
+    def _tok(msgs: tuple[Message, ...]) -> int:
+        return sum(max(1, (len(m.content) + 3) // 4) for m in msgs)
+
+    def _shared_prefix_tokens(prev: tuple[Message, ...] | None, curr: tuple[Message, ...]) -> int:
+        if prev is None:
+            return 0
+        shared = 0
+        for a, b in zip(prev, curr):
+            if a == b:
+                shared += max(1, (len(a.content) + 3) // 4)
+            else:
+                break
+        return shared
+
+    results: dict[str, object] = {}
+    for tier_name, price in tiers.items():
+        ratio = float(price.cached_input or price.input) / float(price.input)
+        arms = {
+            "g5_mask_stride_1": ObservationMaskingContextStrategy(
+                keep_recent_turns=2, min_content_chars=800, mask_stride=1,
+            ),
+            "g4_mask_stride_5": ObservationMaskingContextStrategy(
+                keep_recent_turns=2, min_content_chars=800, mask_stride=5,
+            ),
+            "g6_cache_aware": ObservationMaskingContextStrategy(
+                keep_recent_turns=2, min_content_chars=800, mask_stride=1,
+                cache_economics=CacheEconomicsPolicy(
+                    cache_read_ratio=ratio,
+                    expected_total_steps=12,
+                    force_fold_above_tokens=24_000,
+                ),
+            ),
+        }
+        tier_rows: dict[str, object] = {}
+        for arm_name, strategy in arms.items():
+            prev_msgs: tuple[Message, ...] | None = None
+            total_inp = 0
+            total_cached = 0
+            prefix_breaks = 0
+            cons_cost = Decimal(0)
+            real_cost = Decimal(0)
+            for snap in turn_histories:
+                plan = await strategy.prepare(snap)
+                msgs = plan.messages
+                inp = _tok(msgs)
+                cached = _shared_prefix_tokens(prev_msgs, msgs)
+                if prev_msgs is not None and cached < _tok(prev_msgs):
+                    prefix_breaks += 1
+                prev_msgs = msgs
+                total_inp += inp
+                total_cached += cached
+                from pi_agent_py.domain import TokenUsage
+                dual = price.estimate_dual(TokenUsage(inp, 400, inp + 400, cached))
+                cons_cost += dual.conservative
+                real_cost += dual.cache_aware
+            tier_rows[arm_name] = {
+                "total_input_tokens": total_inp,
+                "cache_hit_ratio": round(total_cached / total_inp, 4) if total_inp else 0.0,
+                "prefix_breaks": prefix_breaks,
+                "conservative_cost": round(float(cons_cost), 6),
+                "cache_aware_cost": round(float(real_cost), 6),
+            }
+        results[tier_name] = tier_rows
+    return results
 
 
 if __name__ == "__main__":

@@ -36,7 +36,12 @@ Accepted，2026-12-09。
    - `build_trajectory_inspection(..., price=...)` 与 `application/inspection.py` 的只读加载函数接受可选 `ModelPrice`，在不改变脱敏与只读约束的前提下产出双口径成本；在每个 `prefix_changed=True` 的轮次累计未命中输入 token（`max(0, input_tokens - (cached_input_tokens or 0))`）并按原因归类。
    - `application/evaluation/compare.py` 在臂汇总与 `trajectory_diagnostics_delta` 中透传上述字段；`report.py` 在 `REPORT.txt` 中并列输出缓存命中率、保守记账元与缓存真实元。
 
-4. **教学与离线验证交付。**
+4. **缓存经济学动态掩码阈值（切片 1.2）。**
+   - `context/observation_masking.py` 新增纯值对象 `CacheEconomicsPolicy`、`FoldEconomicsDecision` 与纯函数 `evaluate_fold_economics()`（不依赖 `observability/`，保持分层洁净）。
+   - `ObservationMaskingContextStrategy` 支持可选 `cache_economics`：仅当 $\Delta T \cdot R \cdot c > T_{\text{suffix}} \cdot (1 - c)$ 或触及 `force_fold_above_tokens` 硬上限时才推进折叠边界，否则保持前缀冻结。
+   - `application/evaluation/ablation.py` 新增 `g5_mask_stride_1`（滚动掩码对照组）与 `g6_cache_aware_masking`（动态缓存经济学臂），并将 `mask_cache_read_ratio` / `mask_expected_steps` / `mask_force_fold_tokens` 纳入严格 identity。
+
+5. **教学与离线验证交付。**
    - 示例 65（`examples/65_cache_aware_cost_and_masking_curve.py`）使用离线合成轨迹展示头部注入 vs `late_only_tail` 在 1× / 10× / 50× 缓存折扣下的成本与重算 token 差异。
    - 教程 63（`tutorials/63-cache-aware-context-engineering.md`）解释 KV 前缀绑定机制、双口径计费的必要性，以及它为何是后续观测遮蔽/压缩/PTC 消融的前置标尺。
 
