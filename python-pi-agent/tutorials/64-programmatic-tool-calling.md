@@ -58,5 +58,13 @@ python examples/66_ptc_read_orchestration.py
 
 ## 6 上游映射与主动省略边界
 
-- **MiniMax Code**：对应其 Token Efficiency 层的默认 PTC（QuickJS Wasm `run_code`）；本项目不引入额外 JS/Wasm 原生二进制依赖，改为复用纯 Python 受限 runner + 已有 `ProcessSandbox(mode="read-only")` 端口，保持单包离线可复现。
+- **MiniMax Code**：对应其 Token Efficiency 层的默认 PTC（QuickJS Wasm `run_code`）与 Segment Compaction；本项目不引入额外 JS/Wasm 原生二进制依赖，改为复用纯 Python 受限 runner + 已有 `ProcessSandbox(mode="read-only")` 端口，并在 `context/segment_compaction.py` 提供纯确定性的工作集提取与缓存门控压缩。
 - **Anthropic Code Mode**：对应“在代码内过滤工具输出再回传上下文”的核心思想；本项目首版主动限定为只读工具集，写操作继续由显式审批与 Gate 守护。
+
+## 7 延伸：状态感知分段压缩与缓存门控（示例 67）
+
+当会话必须触发持久化压缩时，旧版 `serialize_conversation()` 会把已被覆盖的失败尝试与有效工作集同等塞进摘要模型，且 `TokenThresholdCompactionPolicy` 在 50× 折扣的任务尾声仍会盲目破坏前缀缓存。
+
+`context/segment_compaction.py` 补齐了两块可替换能力（离线示例见 [67_segment_compaction_offline.py](../examples/67_segment_compaction_offline.py)）：
+- **`SegmentCompactionStrategy`**：在调用摘要模型前用 `extract_working_state()` 确定性提取已修改文件、最新验证状态与未解决错误，将已被后续成功调用覆盖的死胡同报错裁剪为单行标记，并把 `## Deterministic Working State` 固定附着在摘要头部，防止模型遗忘关键路径或误报验证状态；
+- **`CacheAwareCompactionPolicy`**：复用第 63 章的 `CacheEconomicsPolicy`，在高缓存折扣且剩余轮次较少时延迟压缩（`cache_protected`），仅在净收益为正或触及 `force_fold_above_tokens` 硬上限时才触发压缩。
