@@ -191,3 +191,9 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
 | KV 前缀缓存严格前缀绑定；头部易变注入导致 96%+ 重算；保守预算护栏与缓存感知真实成本分离；前缀破坏重算 token 归因；缓存折扣下观测掩码收益反转 | 移除 `after_system`（`workflow.py` / `d_trial.py` / `runner.py` / `ablation.py` 默认 `late_only_tail`）；`observability/usage.py::ModelPrice.estimate_dual()`；`observability/inspection.py::TrajectoryDiagnostics` 新增重算 token 与双口径成本；`context/observation_masking.py::CacheEconomicsPolicy` & `evaluate_fold_economics()`；`ablation.py` 新增 `g5_mask_stride_1` / `g6_cache_aware_masking` | `test_evaluation_workflow`、`test_evaluation_ablation`、`test_evaluation_d_trial`、`test_observation_masking`、`test_trajectory_inspection`、`test_evaluation_compare`、`test_swebench_ops_recipe`、`test_architecture` | [第 63 章](../tutorials/63-cache-aware-context-engineering.md)、示例 65、ADR 0064；能解释为何 `messages[1]` 一个易变字段会击穿整段历史缓存、为何必须同时保留保守护栏与缓存真实口径，并能用离线示例复现 1×/10×/50× 折扣下的掩码成本反转与自适应阈值 |
+
+## Programmatic Tool Calling（PTC）只读脚本编排（ADR 0065）
+
+| 理论 | 实现 | 测试 | 教程与掌握标准 |
+|---|---|---|---|
+| 上游上下文降噪：在沙箱脚本内批量检索、过滤与聚合，只把精简结论回传主上下文，同时压低步数与输入 token | `tools/ptc.py`（`PtcLimits`、`PtcExecutor` 协议、`validate_ptc_script` AST 护栏、`PtcScriptTool`、`ProcessSandboxPtcExecutor`、`ShellPtcExecutor`、`InMemoryPtcExecutor`）；`ablation.py` 与 `runner.py` 接入 `g_ptc_read_batch` | `test_ptc`（批量聚合、非法导入/dunder/路径穿越拒绝、调用数与输出截断、`ProcessSandbox` 只读 fail-closed、超时与取消、`AgentSession` 端到端）；`test_evaluation_ablation`；`test_architecture` | [第 64 章](../tutorials/64-programmatic-tool-calling.md)、示例 66、ADR 0065；能说明 PTC 相对事后观测掩码的上游优势、只读沙箱主边界与 AST 纵深防御的分工，并能离线复现 6 文件检索的步数与真实成本降幅 |

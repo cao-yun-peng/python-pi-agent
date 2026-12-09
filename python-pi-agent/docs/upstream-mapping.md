@@ -178,3 +178,8 @@ pydicom 的 pytest 兼容配方属于任务环境准备，复用已有 TaskEnvir
 ## 缓存感知双口径计费与前缀卫生（ADR 0064）
 
 对应 MiniMax Code（Token Efficiency：消灭多轮二次方前缀重读）与 DeepSeek Harness 的可审计观测思想，在不修改核心 `runtime/loop.py` 的前提下，于 `observability/` 与 `application/evaluation/` 层移除头部易变注入并补齐双口径计费与前缀破坏重算 token 归因。固定上游 Pi commit 不包含评测级双口径成本护栏与前缀破坏归因；本项目主动省略供应商私有 KV 切分预测器与在线账单 API 拉取，仅消费显式注入的 `ModelPrice` 与离线事件日志。见 ADR 0064、第 63 章、示例 65。
+
+
+## Programmatic Tool Calling 只读脚本编排（ADR 0065）
+
+对应 MiniMax Code 的默认 PTC（QuickJS Wasm `run_code`）与 Anthropic Code Mode 上游降噪思想。本项目不引入 JS/Wasm 原生二进制依赖，也不修改 `runtime/loop.py`，而是作为标准 `Tool` 端口（`tools/ptc.py::PtcScriptTool`）复用既有 `ProcessSandbox(mode="read-only")` 与 `DeclaredSideEffectGate` 边界，首版限定只读探索并保留写入操作走显式工具与审批。见 ADR 0065、第 64 章、示例 66。

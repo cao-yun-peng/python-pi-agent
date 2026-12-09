@@ -147,19 +147,31 @@ async def run_task(
                 RecordingModelProvider(effective_provider, FileModelRequestStore(output / "requests"), target), workspace)
             tools = (BashTool(environment), ContainerFileTool(environment, 'read'),
                      ContainerFileTool(environment, 'edit'), verifier)
-            gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
-                                         allowed_tools=('bash', 'read', 'edit', 'verify'))
+            allowed_tools: tuple[str, ...] = ('bash', 'read', 'edit', 'verify')
             approval = StaticApprovalPolicy(True, reason="isolated benchmark task")
             middleware = (Middleware('evaluation-budget', provider_request=feedback),)
             prompt_spec = SYSTEM_PROMPT
             from ...ports import Tool
             selected_tools: tuple[Tool, ...] = tools
+            if variant is not None and variant.enable_ptc:
+                from ...tools.ptc import PtcScriptTool, ShellPtcExecutor
+                ptc_tool = PtcScriptTool(ShellPtcExecutor(environment, workspace_root='/testbed'))
+                selected_tools = (*selected_tools, ptc_tool)
+                allowed_tools = (*allowed_tools, ptc_tool.definition.name)
+                prompt_spec = (
+                    prompt_spec
+                    + "\nProgrammatic Tool Calling:\n"
+                    "- Use ptc_run for multi-file read-only exploration, filtering, and aggregation; "
+                    "print only concise findings to keep context small.\n"
+                )
+            gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
+                                         allowed_tools=allowed_tools)
             if tree_budget is not None:
                 from ..profiles import AgentProfile
                 from ..subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
                 recorder = TreeBudgetProvider(recorder, tree_budget)
                 gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
-                    allowed_tools=('bash', 'read', 'edit', 'verify', 'subagent'))
+                    allowed_tools=(*allowed_tools, 'subagent'))
                 parent = coding_profile().build_components(recorder).replace(
                     tools=tools, execution_gate=gate, approval_policy=approval,
                     middleware=middleware, max_model_requests=max_requests, max_concurrent_tool_calls=4,

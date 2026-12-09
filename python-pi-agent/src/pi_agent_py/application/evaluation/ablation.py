@@ -36,6 +36,7 @@ _RECORD_KEYS = frozenset({
     "mask_keep_recent_turns", "mask_min_content_chars", "mask_stride",
     "mask_cache_read_ratio", "mask_expected_steps", "mask_force_fold_tokens",
     "compaction_token_threshold", "compaction_keep_recent_turns",
+    "enable_ptc",
 })
 
 
@@ -77,6 +78,7 @@ class EvaluationVariant:
     mask_force_fold_tokens: int | None = None
     compaction_token_threshold: int | None = None
     compaction_keep_recent_turns: int = 1
+    enable_ptc: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -99,6 +101,8 @@ class EvaluationVariant:
         _optional_positive_int(self.mask_force_fold_tokens, "mask_force_fold_tokens")
         _optional_positive_int(self.compaction_token_threshold, "compaction_token_threshold")
         _positive_int(self.compaction_keep_recent_turns, "compaction_keep_recent_turns")
+        if type(self.enable_ptc) is not bool:
+            raise ValueError("enable_ptc must be a bool")
         if self.context_mode == "token_budget" and self.token_budget is None:
             raise ValueError("token_budget mode requires token_budget")
         if self.context_mode == "auto_compaction" and self.compaction_token_threshold is None:
@@ -164,6 +168,7 @@ class EvaluationVariant:
             "mask_force_fold_tokens": self.mask_force_fold_tokens,
             "compaction_token_threshold": self.compaction_token_threshold,
             "compaction_keep_recent_turns": self.compaction_keep_recent_turns,
+            "enable_ptc": self.enable_ptc,
         }
 
     @classmethod
@@ -192,6 +197,7 @@ class EvaluationVariant:
             mask_force_fold_tokens=record["mask_force_fold_tokens"],
             compaction_token_threshold=record["compaction_token_threshold"],
             compaction_keep_recent_turns=record["compaction_keep_recent_turns"],
+            enable_ptc=record["enable_ptc"],
         )
 
     @classmethod
@@ -251,6 +257,15 @@ class EvaluationVariant:
             mask_force_fold_tokens=_DEFAULT_TOKEN_BUDGET,
         )
 
+    @classmethod
+    def g_ptc_read_batch(cls) -> EvaluationVariant:
+        return cls(
+            "g_ptc_read_batch",
+            feedback_placement="late_only_tail",
+            context_mode="full",
+            enable_ptc=True,
+        )
+
 
 EVALUATION_VARIANTS = MappingProxyType({
     variant.name: variant for variant in (
@@ -261,6 +276,7 @@ EVALUATION_VARIANTS = MappingProxyType({
         EvaluationVariant.g4_observation_masking(),
         EvaluationVariant.g5_mask_stride_1(),
         EvaluationVariant.g6_cache_aware_masking(),
+        EvaluationVariant.g_ptc_read_batch(),
     )
 })
 

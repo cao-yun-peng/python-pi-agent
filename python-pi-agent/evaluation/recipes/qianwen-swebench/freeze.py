@@ -155,6 +155,7 @@ if __name__=='__main__':
     variants=parser.add_mutually_exclusive_group()
     variants.add_argument('--variant',choices=('g0_baseline','g1_cache_friendly','g2_sliding_budget',
                                                'g3_auto_compaction','g4_observation_masking',
-                                               'g5_mask_stride_1','g6_cache_aware_masking'))
+                                               'g5_mask_stride_1','g6_cache_aware_masking',
+                                               'g_ptc_read_batch'))
     variants.add_argument('--variant-file',type=Path)
     print(json.dumps({'prepared':str(freeze(parser.parse_args())),'paid_model_calls':0}))

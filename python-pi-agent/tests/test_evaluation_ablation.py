@@ -75,10 +75,12 @@ class VariantRecordTests(unittest.TestCase):
         self.assertTrue(EVALUATION_VARIANTS["g0_baseline"].is_baseline)
         for name in ("g0_baseline", "g1_cache_friendly", "g2_sliding_budget",
                      "g3_auto_compaction", "g4_observation_masking",
-                     "g5_mask_stride_1", "g6_cache_aware_masking"):
+                     "g5_mask_stride_1", "g6_cache_aware_masking",
+                     "g_ptc_read_batch"):
             self.assertEqual(EVALUATION_VARIANTS[name].feedback_placement, "late_only_tail")
         self.assertEqual(EVALUATION_VARIANTS["g5_mask_stride_1"].mask_stride, 1)
         self.assertEqual(EVALUATION_VARIANTS["g6_cache_aware_masking"].mask_cache_read_ratio, 0.02)
+        self.assertTrue(EVALUATION_VARIANTS["g_ptc_read_batch"].enable_ptc)
         self.assertFalse(EVALUATION_VARIANTS["g1_cache_friendly"].is_baseline)
         with self.assertRaisesRegex(ValueError, "feedback_placement"):
             EvaluationVariant("legacy_broken", feedback_placement="after_system")  # type: ignore[arg-type]
