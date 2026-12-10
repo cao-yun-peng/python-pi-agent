@@ -220,6 +220,50 @@ class Tau2DomainAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db_return.db_hash(), before_return)
         self.assertEqual(db_return.get_order("ORD-2")["status"], "delivered")
 
+    async def test_frozen_20_tasks_self_check_and_budget_guard(self):
+        from decimal import Decimal
+        import tempfile
+        from pi_agent_py.api import ModelPrice, ProviderRequestContext
+        from tau2_retail.run_eval import (
+            BudgetGuardedProvider,
+            RetailBudgetExceededError,
+            run_self_check,
+        )
+        from tau2_retail.tasks_20 import build_frozen_retail_tasks
+
+        tasks = build_frozen_retail_tasks()
+        self.assertEqual(len(tasks), 20)
+        self.assertEqual(len({t.task_id for t in tasks}), 20)
+        trap_tasks = [t for t in tasks if not t.gold_actions]
+        self.assertEqual(len(trap_tasks), 5)
+        for task in tasks:
+            expected = task.expected_db_hash()
+            self.assertEqual(len(expected), 64)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "self-check"
+            result = await run_self_check(out_dir)
+            self.assertEqual(result["self_check"], "passed")
+            self.assertEqual(result["paid_model_calls"], 0)
+            self.assertTrue((out_dir / "results.json").is_file())
+            self.assertTrue((out_dir / "REPORT.md").is_file())
+            report_text = (out_dir / "REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("假解决率", report_text)
+
+        # Hard budget guard stops before dispatching once conservative cost hits ceiling
+        price = ModelPrice(Decimal("2.00"), Decimal("8.00"), Decimal("0.04"))
+        raw = FakeProvider([
+            [TokenUsage(1_000_000, 0, 1_000_000, 900_000), TextDelta("first"), Finish("stop")],
+            [TokenUsage(1_000, 0, 1_000, 0), TextDelta("second"), Finish("stop")],
+        ])
+        guarded = BudgetGuardedProvider(raw, price=price, max_cost_cny=1.5)
+        ctx = ProviderRequestContext("r1", "a1", "agent_turn", 1, session_id="s1", run_id="run1", turn_id="t1")
+        _ = [e async for e in guarded.stream((), context=ctx)]
+        self.assertEqual(guarded.requests_started, 1)
+        with self.assertRaises(RetailBudgetExceededError):
+            _ = [e async for e in guarded.stream((), context=ctx)]
+        self.assertEqual(guarded.requests_started, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
