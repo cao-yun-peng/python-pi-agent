@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 from pi_agent_py.api import (
     AgentComponents,
@@ -32,6 +35,7 @@ from pi_agent_py.tools.ptc import (
     PtcLimits,
     PtcScriptTool,
     ShellPtcExecutor,
+    _CONTAINER_PTC_RUNNER,
 )
 
 
@@ -46,6 +50,56 @@ def _ctx(tool: PtcScriptTool, arguments: dict[str, object]) -> ToolExecutionCont
 
 
 class PtcOfflineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_in_memory_timeout_kills_script_process_and_large_output_stays_bounded(self):
+        executor = InMemoryPtcExecutor({"a.py": "ok\n"})
+        timed = await executor.execute(
+            "while True: pass",
+            limits=PtcLimits(timeout_seconds=0.15),
+        )
+        self.assertTrue(timed.timed_out)
+        self.assertEqual(timed.exit_code, 124)
+
+        bounded = await executor.execute(
+            "print('A' * 2_000_000)",
+            limits=PtcLimits(max_output_chars=40),
+        )
+        self.assertTrue(bounded.truncated)
+        self.assertLessEqual(len(bounded.output), 40)
+
+    async def test_container_grep_skips_symlinks_that_resolve_outside_workspace(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            workspace = base / "workspace"
+            workspace.mkdir()
+            secret = base / "outside.txt"
+            secret.write_text("SENSITIVE_OUTSIDE_WORKSPACE\n", encoding="utf-8")
+            link = workspace / "linked.txt"
+            try:
+                link.symlink_to(secret)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest(f"file symlink creation is unavailable: {error}")
+
+            payload = json.dumps({
+                "script": "print(find_files()); print(grep('SENSITIVE_OUTSIDE_WORKSPACE'))",
+                "max_tool_calls": 4,
+                "max_output_chars": 100,
+            })
+            process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-I",
+                "-c",
+                _CONTAINER_PTC_RUNNER,
+                str(workspace),
+                payload,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await process.communicate()
+            self.assertEqual(process.returncode, 0, stderr.decode("utf-8", errors="replace"))
+            output = stdout.decode("utf-8", errors="replace")
+            self.assertNotIn("SENSITIVE_OUTSIDE_WORKSPACE", output)
+            self.assertNotIn("linked.txt", output)
+
     async def test_in_memory_ptc_batches_reads_and_aggregates_concisely(self):
         files = {
             f"pkg/mod_{i}.py": f"def fn_{i}():\n    return {i * 10}\n" + ("# pad\n" * 40)
@@ -140,6 +194,14 @@ class PtcOfflineTests(unittest.IsolatedAsyncioTestCase):
         partial_tool = PtcScriptTool(ProcessSandboxPtcExecutor(partial_sb))
         with self.assertRaises(SandboxUnavailableError):
             await partial_tool.execute({"script": "print('hi')"}, _ctx(partial_tool, {"script": "print('hi')"}))
+
+        permissive_sb = FakeSandbox(SandboxProcessResult(0, payload, "", "partial", False))
+        permissive_tool = PtcScriptTool(ProcessSandboxPtcExecutor(permissive_sb, require_full_enforcement=False))
+        permissive_out = await permissive_tool.execute(
+            {"script": "print('hi')"}, _ctx(permissive_tool, {"script": "print('hi')"}),
+        )
+        assert isinstance(permissive_out.structured_content, dict)
+        self.assertEqual(permissive_out.structured_content["enforcement"], "partial")
 
         # Timeout returns structured timed_out error
         timeout_sb = FakeSandbox(SandboxTimeoutError("timed out"))

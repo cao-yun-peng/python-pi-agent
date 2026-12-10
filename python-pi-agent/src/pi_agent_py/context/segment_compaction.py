@@ -64,6 +64,10 @@ def _call_target_key(tool_name: str | None, args: dict[str, object] | None, stru
         path = args["path"]
     elif isinstance(structured, dict) and isinstance(structured.get("path"), str):
         path = structured["path"]
+    elif args:
+        # Distinguish commands and other pathless calls so an unrelated later
+        # success cannot erase an earlier failure for the same tool name.
+        path = json.dumps(args, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return (tool_name or "unknown", path)
 
 
@@ -91,6 +95,11 @@ def extract_working_state(messages: Sequence[Message]) -> WorkingStateSnapshot:
         args = call_args_by_id.get(call_id)
         target_key = _call_target_key(msg.tool_name, args, msg.structured_content)
         structured = msg.structured_content if isinstance(msg.structured_content, dict) else None
+
+        if msg.tool_name == "verify":
+            # A later failed or rejected verification invalidates any earlier pass.
+            verification_passed = False
+            verified_sha = None
 
         if msg.is_error:
             first_line = (msg.content.splitlines()[0] if msg.content else "error")[:120]

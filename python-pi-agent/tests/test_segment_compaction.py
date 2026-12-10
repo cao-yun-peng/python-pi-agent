@@ -27,6 +27,38 @@ def _req_ctx() -> ProviderRequestContext:
 
 
 class SegmentCompactionTests(unittest.IsolatedAsyncioTestCase):
+    def test_latest_failed_verification_invalidates_prior_pass(self):
+        messages = (
+            Message("user", "Fix and verify parser.py"),
+            Message("assistant", "", tool_calls=(ToolCall("edit1", "edit", {"path": "parser.py"}),)),
+            Message("tool", "edited", tool_call_id="edit1", tool_name="edit"),
+            Message("assistant", "", tool_calls=(ToolCall("verify1", "verify", {"script": "pytest"}),)),
+            Message("tool", "accepted", tool_call_id="verify1", tool_name="verify",
+                    structured_content={"accepted": True, "patch_sha256": "good"}),
+            Message("assistant", "", tool_calls=(ToolCall("verify2", "verify", {"script": "pytest"}),)),
+            Message("tool", "tests failed", tool_call_id="verify2", tool_name="verify", is_error=True),
+        )
+
+        state = extract_working_state(messages)
+
+        self.assertFalse(state.verification_passed)
+        self.assertIsNone(state.verified_patch_sha256)
+
+    def test_pathless_tool_failures_only_prune_after_same_arguments_succeed(self):
+        messages = (
+            Message("user", "Run the tests"),
+            Message("assistant", "", tool_calls=(ToolCall("bash1", "bash", {"command": "pytest"}),)),
+            Message("tool", "ImportError", tool_call_id="bash1", tool_name="bash", is_error=True),
+            Message("assistant", "", tool_calls=(ToolCall("bash2", "bash", {"command": "git status"}),)),
+            Message("tool", "clean", tool_call_id="bash2", tool_name="bash"),
+        )
+
+        state = extract_working_state(messages)
+
+        self.assertEqual(state.pruned_dead_end_call_ids, frozenset())
+        self.assertEqual(len(state.unresolved_errors), 1)
+        self.assertIn("ImportError", state.unresolved_errors[0])
+
     def test_extract_working_state_prunes_superseded_failures_and_tracks_verification(self):
         messages = (
             Message("user", "Fix parser.py"),

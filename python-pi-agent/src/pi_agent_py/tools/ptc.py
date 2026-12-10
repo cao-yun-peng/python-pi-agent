@@ -11,14 +11,11 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import fnmatch
-import io
 import json
 import math
-import re
 import shlex
+import sys
 from collections.abc import Mapping
-from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from types import MappingProxyType
@@ -94,7 +91,7 @@ class PtcExecutionResult:
     truncated: bool
     tool_calls_executed: int
     exit_code: int
-    enforcement: Literal["full", "restricted_inprocess", "container_shell"]
+    enforcement: Literal["full", "partial", "restricted_subprocess", "container_shell"]
     timed_out: bool = False
     error_type: str | None = None
 
@@ -155,27 +152,6 @@ def _normalize_rel_path(raw: str) -> str:
     return "" if cleaned == "." else cleaned
 
 
-def _safe_builtins() -> dict[str, object]:
-    import builtins
-
-    allowed_names = (
-        "abs", "all", "any", "bool", "dict", "enumerate", "filter", "float",
-        "frozenset", "int", "isinstance", "len", "list", "map", "max", "min",
-        "print", "range", "reversed", "round", "set", "sorted", "str", "sum",
-        "tuple", "zip", "Exception", "ValueError", "KeyError", "IndexError",
-        "TypeError",
-    )
-    safe: dict[str, object] = {name: getattr(builtins, name) for name in allowed_names}
-
-    def _restricted_import(name: str, globals_=None, locals_=None, fromlist=(), level=0):
-        if level != 0 or name.split(".", 1)[0] not in _ALLOWED_IMPORTS:
-            raise ImportError(f"import '{name}' is not allowed in read-only PTC")
-        return __import__(name, globals_, locals_, fromlist, level)
-
-    safe["__import__"] = _restricted_import
-    return safe
-
-
 class InMemoryPtcExecutor:
     """Deterministic offline PtcExecutor backed by an immutable in-memory workspace."""
 
@@ -194,102 +170,57 @@ class InMemoryPtcExecutor:
         *,
         limits: PtcLimits,
     ) -> PtcExecutionResult:
-        tree = validate_ptc_script(script, max_script_bytes=limits.max_script_bytes)
-        calls = 0
-
-        def _count_call() -> None:
-            nonlocal calls
-            calls += 1
-            if calls > limits.max_tool_calls:
-                raise RuntimeError(f"exceeded max_tool_calls ({limits.max_tool_calls})")
-
-        def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> str:
-            _count_call()
-            key = _normalize_rel_path(path)
-            if key not in self._files:
-                raise FileNotFoundError(f"file not found: {key}")
-            lines = self._files[key].splitlines()
-            start = max(1, int(start_line))
-            stop = len(lines) if end_line is None else min(len(lines), int(end_line))
-            return "\n".join(f"{idx}: {lines[idx - 1]}" for idx in range(start, stop + 1))
-
-        def list_dir(prefix: str = "") -> list[str]:
-            _count_call()
-            norm = _normalize_rel_path(prefix)
-            lead = f"{norm}/" if norm else ""
-            entries: set[str] = set()
-            for key in self._files:
-                if lead and not key.startswith(lead):
-                    continue
-                rest = key[len(lead):]
-                entries.add(rest.split("/", 1)[0])
-            return sorted(entries)
-
-        def find_files(pattern: str = "*") -> list[str]:
-            _count_call()
-            return sorted(
-                key for key in self._files
-                if fnmatch.fnmatch(key, pattern) or fnmatch.fnmatch(PurePosixPath(key).name, pattern)
-            )
-
-        def grep(pattern: str, path_glob: str = "*", max_matches: int = 100) -> list[dict[str, object]]:
-            _count_call()
-            regex = re.compile(pattern)
-            matches: list[dict[str, object]] = []
-            for key in sorted(self._files):
-                if not (fnmatch.fnmatch(key, path_glob) or fnmatch.fnmatch(PurePosixPath(key).name, path_glob)):
-                    continue
-                for line_no, line in enumerate(self._files[key].splitlines(), start=1):
-                    if regex.search(line):
-                        matches.append({"path": key, "line": line_no, "text": line})
-                        if len(matches) >= max_matches:
-                            return matches
-            return matches
-
-        def _run_sync() -> tuple[str, int, str | None]:
-            buf = io.StringIO()
-            env: dict[str, object] = {
-                "__builtins__": _safe_builtins(),
-                "read_file": read_file,
-                "list_dir": list_dir,
-                "find_files": find_files,
-                "grep": grep,
-            }
-            try:
-                with redirect_stdout(buf):
-                    exec(compile(tree, "ptc_script.py", "exec"), env, env)
-                out = buf.getvalue()
-                if not out and "result" in env:
-                    out = json.dumps(env["result"], ensure_ascii=False, sort_keys=True)
-                return out, 0, None
-            except Exception as error:
-                partial = buf.getvalue()
-                msg = f"{type(error).__name__}: {error}"
-                return (f"{partial}\n{msg}".strip() if partial else msg), 1, type(error).__name__
-
+        validate_ptc_script(script, max_script_bytes=limits.max_script_bytes)
+        payload = json.dumps({
+            "script": script,
+            "max_tool_calls": limits.max_tool_calls,
+            "max_output_chars": limits.max_output_chars,
+            "files": dict(self._files),
+        }, ensure_ascii=False)
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-c",
+            _CONTAINER_PTC_RUNNER,
+            "__memory__",
+            "-",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
         try:
-            async with asyncio.timeout(limits.timeout_seconds):
-                raw_out, exit_code, error_type = await asyncio.to_thread(_run_sync)
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(payload.encode("utf-8")),
+                timeout=limits.timeout_seconds,
+            )
         except TimeoutError:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.communicate()
             return PtcExecutionResult(
                 output=f"PTC script timed out after {limits.timeout_seconds}s.",
                 truncated=False,
-                tool_calls_executed=calls,
+                tool_calls_executed=0,
                 exit_code=124,
-                enforcement="restricted_inprocess",
+                enforcement="restricted_subprocess",
                 timed_out=True,
                 error_type="TimeoutError",
             )
-
-        truncated = len(raw_out) > limits.max_output_chars
-        bounded = raw_out[: limits.max_output_chars]
-        return PtcExecutionResult(
-            output=bounded,
-            truncated=truncated,
-            tool_calls_executed=calls,
-            exit_code=exit_code,
-            enforcement="restricted_inprocess",
-            error_type=error_type,
+        except asyncio.CancelledError:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.communicate()
+            raise
+        return _parse_runner_output(
+            stdout.decode("utf-8", errors="replace"),
+            stderr.decode("utf-8", errors="replace"),
+            process.returncode if process.returncode is not None else 1,
+            enforcement="restricted_subprocess",
+            max_output_chars=limits.max_output_chars,
         )
 
 
@@ -297,8 +228,11 @@ _CONTAINER_PTC_RUNNER = r'''
 import builtins, fnmatch, io, json, pathlib, re, sys
 from contextlib import redirect_stdout
 
-root = pathlib.Path(sys.argv[1]).resolve()
-payload = json.loads(sys.argv[2])
+root_arg = sys.argv[1]
+root = None if root_arg == "__memory__" else pathlib.Path(root_arg).resolve()
+payload_text = sys.stdin.read() if sys.argv[2] == "-" else sys.argv[2]
+payload = json.loads(payload_text)
+memory_files = payload.get("files")
 script = payload["script"]
 max_calls = int(payload["max_tool_calls"])
 max_output = int(payload["max_output_chars"])
@@ -317,6 +251,11 @@ def _resolve_file(rel):
     pure = pathlib.PurePosixPath(rel)
     if pure.is_absolute() or ".." in pure.parts:
         raise ValueError("path must stay inside workspace")
+    if memory_files is not None:
+        key = pure.as_posix()
+        if key not in memory_files:
+            raise FileNotFoundError(f"file not found: {key}")
+        return key
     target = (root / str(pure)).resolve(strict=True)
     if not target.is_relative_to(root):
         raise ValueError("path escapes workspace")
@@ -325,15 +264,28 @@ def _resolve_file(rel):
 def read_file(path, start_line=1, end_line=None):
     _count()
     target = _resolve_file(path)
-    if not target.is_file():
-        raise FileNotFoundError(f"not a file: {path}")
-    lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    if memory_files is not None:
+        lines = memory_files[target].splitlines()
+    else:
+        if not target.is_file():
+            raise FileNotFoundError(f"not a file: {path}")
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
     start = max(1, int(start_line))
     stop = len(lines) if end_line is None else min(len(lines), int(end_line))
     return "\n".join(f"{i}: {lines[i - 1]}" for i in range(start, stop + 1))
 
 def list_dir(prefix=""):
     _count()
+    if memory_files is not None:
+        norm = "" if not prefix or prefix == "." else _resolve_file(prefix)
+        lead = f"{norm}/" if norm else ""
+        entries = set()
+        for key in memory_files:
+            if lead and not key.startswith(lead):
+                continue
+            rest = key[len(lead):]
+            entries.add(rest.split("/", 1)[0])
+        return sorted(entries)
     target = root if not prefix or prefix == "." else _resolve_file(prefix)
     if not target.is_dir():
         raise NotADirectoryError(f"not a directory: {prefix}")
@@ -341,9 +293,15 @@ def list_dir(prefix=""):
 
 def find_files(pattern="*"):
     _count()
+    if memory_files is not None:
+        return sorted(key for key in memory_files
+                      if fnmatch.fnmatch(key, pattern) or fnmatch.fnmatch(pathlib.PurePosixPath(key).name, pattern))
     out = []
     for p in sorted(root.rglob("*")):
         if ".git" in p.parts or not p.is_file():
+            continue
+        resolved = p.resolve()
+        if not resolved.is_relative_to(root):
             continue
         rel = p.relative_to(root).as_posix()
         if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(p.name, pattern):
@@ -354,15 +312,29 @@ def grep(pattern, path_glob="*", max_matches=100):
     _count()
     regex = re.compile(pattern)
     matches = []
+    if memory_files is not None:
+        candidates = ((key, memory_files[key]) for key in sorted(memory_files))
+        for rel, content in candidates:
+            if not (fnmatch.fnmatch(rel, path_glob) or fnmatch.fnmatch(pathlib.PurePosixPath(rel).name, path_glob)):
+                continue
+            for idx, line in enumerate(content.splitlines(), start=1):
+                if regex.search(line):
+                    matches.append({"path": rel, "line": idx, "text": line})
+                    if len(matches) >= max_matches:
+                        return matches
+        return matches
     for p in sorted(root.rglob("*")):
         if ".git" in p.parts or not p.is_file():
+            continue
+        resolved = p.resolve()
+        if not resolved.is_relative_to(root):
             continue
         rel = p.relative_to(root).as_posix()
         if not (fnmatch.fnmatch(rel, path_glob) or fnmatch.fnmatch(p.name, path_glob)):
             continue
-        if p.stat().st_size > 1_000_000:
+        if resolved.stat().st_size > 1_000_000:
             continue
-        for idx, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+        for idx, line in enumerate(resolved.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
             if regex.search(line):
                 matches.append({"path": rel, "line": idx, "text": line})
                 if len(matches) >= max_matches:
@@ -382,7 +354,19 @@ def _imp(name, g=None, l=None, fl=(), lvl=0):
     return __import__(name, g, l, fl, lvl)
 safe_b["__import__"] = _imp
 
-buf = io.StringIO()
+class BoundedBuffer(io.StringIO):
+    def __init__(self, limit):
+        super().__init__()
+        self.limit = limit
+        self.truncated = False
+    def write(self, value):
+        remaining = max(0, self.limit - self.tell())
+        if len(value) > remaining:
+            self.truncated = True
+        super().write(value[:remaining])
+        return len(value)
+
+buf = BoundedBuffer(max_output)
 env = {"__builtins__": safe_b, "read_file": read_file, "list_dir": list_dir, "find_files": find_files, "grep": grep}
 exit_code = 0
 error_type = None
@@ -391,7 +375,8 @@ try:
         exec(compile(script, "ptc_script.py", "exec"), env, env)
     out = buf.getvalue()
     if not out and "result" in env:
-        out = json.dumps(env["result"], ensure_ascii=False, sort_keys=True)
+        json.dump(env["result"], buf, ensure_ascii=False, sort_keys=True)
+        out = buf.getvalue()
 except Exception as err:
     exit_code = 1
     error_type = type(err).__name__
@@ -399,7 +384,7 @@ except Exception as err:
     msg = f"{error_type}: {err}"
     out = f"{partial}\n{msg}".strip() if partial else msg
 
-truncated = len(out) > max_output
+truncated = buf.truncated or len(out) > max_output
 print("_PI_PTC_RESULT_" + json.dumps({
     "output": out[:max_output],
     "truncated": truncated,
@@ -416,7 +401,7 @@ def _parse_runner_output(
     stderr: str,
     exit_code: int,
     *,
-    enforcement: Literal["full", "container_shell"],
+    enforcement: Literal["full", "partial", "container_shell"],
     max_output_chars: int,
 ) -> PtcExecutionResult:
     for line in reversed(stdout.splitlines()):
@@ -512,7 +497,7 @@ class ProcessSandboxPtcExecutor:
             result.stdout,
             result.stderr,
             result.exit_code,
-            enforcement="full",
+            enforcement=result.enforcement,
             max_output_chars=limits.max_output_chars,
         )
 

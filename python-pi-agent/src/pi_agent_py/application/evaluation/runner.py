@@ -153,17 +153,12 @@ async def run_task(
             prompt_spec = SYSTEM_PROMPT
             from ...ports import Tool
             selected_tools: tuple[Tool, ...] = tools
+            ptc_tool: Tool | None = None
             if variant is not None and variant.enable_ptc:
                 from ...tools.ptc import PtcScriptTool, ShellPtcExecutor
                 ptc_tool = PtcScriptTool(ShellPtcExecutor(environment, workspace_root='/testbed'))
                 selected_tools = (*selected_tools, ptc_tool)
                 allowed_tools = (*allowed_tools, ptc_tool.definition.name)
-                prompt_spec = (
-                    prompt_spec
-                    + "\nProgrammatic Tool Calling:\n"
-                    "- Use ptc_run for multi-file read-only exploration, filtering, and aggregation; "
-                    "print only concise findings to keep context small.\n"
-                )
             gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
                                          allowed_tools=allowed_tools)
             if tree_budget is not None:
@@ -173,7 +168,7 @@ async def run_task(
                 gate = DeclaredSideEffectGate(allowed_side_effects=('none', 'read', 'write'),
                     allowed_tools=(*allowed_tools, 'subagent'))
                 parent = coding_profile().build_components(recorder).replace(
-                    tools=tools, execution_gate=gate, approval_policy=approval,
+                    tools=selected_tools, execution_gate=gate, approval_policy=approval,
                     middleware=middleware, max_model_requests=max_requests, max_concurrent_tool_calls=4,
                 )
                 child = SubagentProfile(AgentProfile(
@@ -182,9 +177,15 @@ async def run_task(
                     execution_gate_factory=lambda: DeclaredSideEffectGate(allowed_side_effects=('read',), allowed_tools=('read',)),
                 ), allowed_side_effects=('read',), allowed_tools=('read',))
                 delegate = SubagentTool(RestrictedSubagentFactory(parent, profiles={'read-only': child}, max_depth=1, max_steps=4))
-                selected_tools = (*tools, delegate)
+                selected_tools = (*selected_tools, delegate)
                 prompt_spec = SYSTEM_PROMPT.replace('Batch independent searches/reads in one bash command to conserve requests.',
                     'Issue independent read tool calls in one response when useful.') + PARENT_INSTRUCTION
+            if ptc_tool is not None:
+                prompt_spec += (
+                    "\nProgrammatic Tool Calling:\n"
+                    "- Use ptc_run for multi-file read-only exploration, filtering, and aggregation; "
+                    "print only concise findings to keep context small.\n"
+                )
             builder = (
                 AgentRuntimeBuilder().with_provider(recorder).with_profile(coding_profile())
                 .with_tools(selected_tools).with_execution_gate(gate).with_middleware(middleware)

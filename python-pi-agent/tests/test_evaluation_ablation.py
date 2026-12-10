@@ -89,6 +89,27 @@ class VariantRecordTests(unittest.TestCase):
 
 
 class PresetEndToEndTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ptc_variant_keeps_tool_and_prompt_when_combined_with_d_trial(self):
+        provider = FakeProvider([[Finish()]])
+        with tempfile.TemporaryDirectory() as directory:
+            report = await run_task(
+                TASK,
+                Workspace(),
+                provider,
+                TARGET,
+                Path(directory) / "ptc-d-trial",
+                source={},
+                code_commit="fixture",
+                policy=POLICY,
+                d_trial=True,
+                variant=EVALUATION_VARIANTS["g_ptc_read_batch"],
+            )
+
+        self.assertEqual(report["status"], "completed")
+        self.assertIn("ptc_run", [tool.name for tool in provider.requested_tools[0]])
+        self.assertTrue(any("Programmatic Tool Calling" in message.content
+                            for message in provider.requests[0]))
+
     async def test_presets_complete_through_run_task_case_and_batch(self):
         for name, variant in EVALUATION_VARIANTS.items():
             with self.subTest(stage="run_task", variant=name), tempfile.TemporaryDirectory() as directory:
