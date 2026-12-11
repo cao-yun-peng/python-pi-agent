@@ -20,8 +20,8 @@ from ..runtime import AgentRuntime
 from .subagents import RestrictedSubagentFactory, SubagentProfile
 from ...runtime.components import AgentComponents
 from ...runtime.session import AgentSession
-from ...tools.approval import StaticApprovalPolicy
-from ...tools.gates import DeclaredSideEffectGate
+from ...tools.policy.approval import StaticApprovalPolicy
+from ...tools.policy.gates import DeclaredSideEffectGate
 
 _VERIFIER_SYSTEM_PROMPT = """You are an independent, adversarial code verifier.
 You only see the original task, the candidate git diff, and deterministic test

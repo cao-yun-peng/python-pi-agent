@@ -11,7 +11,7 @@ from pi_agent_py.api import (
     ToolExecutionContext, ToolOutput,
 )
 from pi_agent_py.testing import FakeProvider
-from pi_agent_py.tools.gates import TrustedToolExecutionGate
+from pi_agent_py.tools.policy.gates import TrustedToolExecutionGate
 
 
 async def demo(concurrency: int, abort: bool) -> None:

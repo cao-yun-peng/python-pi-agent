@@ -13,9 +13,9 @@ _PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pi_agent_py"
 _DEFAULTS = {
     "pi_agent_py.runtime.components": {
         "pi_agent_py.context.strategies",
-        "pi_agent_py.tools.approval",
-        "pi_agent_py.tools.gates",
-        "pi_agent_py.tools.schema",
+        "pi_agent_py.tools.policy.approval",
+        "pi_agent_py.tools.policy.gates",
+        "pi_agent_py.tools.policy.schema",
     },
     "pi_agent_py.runtime.compaction_orchestration": {
         "pi_agent_py.context.compaction",
@@ -230,8 +230,8 @@ class ArchitectureTests(unittest.TestCase):
             ("pi_agent_py.runtime.loop", "from ..ports import ModelProvider"),
             ("pi_agent_py.runtime.loop", "from ..providers.runtime import DirectModelRuntime"),
             ("pi_agent_py.runtime.loop", "from ..providers import runtime"),
-            ("pi_agent_py.runtime.components", "from ..tools.schema import SubsetSchemaValidator"),
-            ("pi_agent_py.runtime.components", "from ..tools import schema"),
+            ("pi_agent_py.runtime.components", "from ..tools.policy.schema import SubsetSchemaValidator"),
+            ("pi_agent_py.runtime.components", "from ..tools.policy import schema"),
             ("pi_agent_py.runtime.compaction_orchestration", "from ..context.compaction import prepare_compaction"),
         )
         for module, source in examples:

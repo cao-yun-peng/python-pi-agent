@@ -93,7 +93,7 @@ class ToolRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     def test_schema_type_lists(self) -> None:
         from pi_agent_py.errors import ToolValidationError
-        from pi_agent_py.tools.validation import validate_tool_arguments
+        from pi_agent_py.tools.policy.validation import validate_tool_arguments
 
         schema = {"type": "object", "properties": {"value": {"type": ["integer", "null"]}}}
         for value in (1, None):

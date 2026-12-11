@@ -135,12 +135,12 @@ class PublicApiTests(unittest.TestCase):
         from pi_agent_py.observability.usage import UsageLedger
         from pi_agent_py.storage.jsonl import JsonlSessionStore
         from pi_agent_py.storage.memory import InMemorySessionStore
-        from pi_agent_py.tools.approval import (
+        from pi_agent_py.tools.policy.approval import (
             DenyByDefaultApprovalPolicy,
             StaticApprovalPolicy,
         )
         from pi_agent_py.tools.function import FunctionTool
-        from pi_agent_py.tools.gates import DeclaredSideEffectGate
+        from pi_agent_py.tools.policy.gates import DeclaredSideEffectGate
         from pi_agent_py.tools.workspace.read import ReadTool
         from pi_agent_py.tools.workspace.sandbox_backend import SandboxedWorkspaceFiles
 
@@ -158,17 +158,17 @@ class PublicApiTests(unittest.TestCase):
     def test_tool_modules_supply_root_exports_without_package_aliases(self) -> None:
         import pi_agent_py
         import pi_agent_py.tools as tools
-        from pi_agent_py.tools.schema import JsonSchemaValidator, SubsetSchemaValidator
+        from pi_agent_py.tools.policy.schema import JsonSchemaValidator, SubsetSchemaValidator
         from pi_agent_py.tools.decorator import DecoratedTool, ToolError, tool
-        from pi_agent_py.tools.approval import (
+        from pi_agent_py.tools.policy.approval import (
             DenyByDefaultApprovalPolicy,
             StaticApprovalPolicy,
         )
         from pi_agent_py.tools.function import FunctionTool
-        from pi_agent_py.tools.gates import DeclaredSideEffectGate, TrustedToolExecutionGate
+        from pi_agent_py.tools.policy.gates import DeclaredSideEffectGate, TrustedToolExecutionGate
         from pi_agent_py.tools.sandbox import DockerProcessSandbox
         from pi_agent_py.tools.shell import BashTool, SandboxedBashExecutor, SandboxedShellTool
-        from pi_agent_py.tools.validation import validate_tool_arguments
+        from pi_agent_py.tools.policy.validation import validate_tool_arguments
 
         for exported in (
             JsonSchemaValidator, SubsetSchemaValidator,

@@ -21,9 +21,9 @@ from ..ports import (
     Tool,
     ToolExecutionGate,
 )
-from ..tools.approval import DenyByDefaultApprovalPolicy
-from ..tools.gates import DeclaredSideEffectGate
-from ..tools.schema import SubsetSchemaValidator
+from ..tools.policy.approval import DenyByDefaultApprovalPolicy
+from ..tools.policy.gates import DeclaredSideEffectGate
+from ..tools.policy.schema import SubsetSchemaValidator
 from .middleware import Middleware
 from .prompts import render_system_prompt
 

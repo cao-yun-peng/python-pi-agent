@@ -23,7 +23,7 @@ from ...ports import ApprovalPolicy, InvocationBindableTool, Tool, ToolExecution
 from ...runtime.components import AgentComponents
 from ...runtime.invocation import ExecutionScope
 from ...storage.memory import InMemorySessionStore
-from ...tools.gates import DeclaredSideEffectGate
+from ...tools.policy.gates import DeclaredSideEffectGate
 from ..profiles import AgentProfile, read_only_profile
 from ..runtime import AgentRuntime
 

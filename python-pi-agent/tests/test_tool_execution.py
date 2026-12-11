@@ -16,8 +16,8 @@ from pi_agent_py.runtime.invocation import ExecutionScope
 from pi_agent_py.runtime.middleware import _MiddlewareChain
 from pi_agent_py.runtime.tool_execution import ToolCallExecutor
 from pi_agent_py.runtime.tool_scheduler import PreparedToolCall
-from pi_agent_py.tools.approval import DenyByDefaultApprovalPolicy
-from pi_agent_py.tools.schema import SubsetSchemaValidator
+from pi_agent_py.tools.policy.approval import DenyByDefaultApprovalPolicy
+from pi_agent_py.tools.policy.schema import SubsetSchemaValidator
 
 
 class FakeTool:

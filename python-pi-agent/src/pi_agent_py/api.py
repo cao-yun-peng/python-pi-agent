@@ -11,7 +11,7 @@ from .application.runtime import (
     SessionPoolPolicy,
 )
 from .application.builder import AgentRuntimeBuilder
-from .application.subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
+from .application.supervision.subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
 from .domain import RunParent
 from .ports import InvocationBindableTool, ToolInvocationScope
 from .context.compaction import ModelCompactionStrategy, TokenThresholdCompactionPolicy
@@ -214,12 +214,12 @@ from .providers.recording import RecordingModelProvider
 from .ports import ModelRequestStore
 from .runtime.session_spec import SessionSpec, SessionSpecResolver, StaticSessionSpecResolver
 from .observability.telemetry import LoggingTelemetrySink
-from .tools.approval import (
+from .tools.policy.approval import (
     DenyByDefaultApprovalPolicy,
     StaticApprovalPolicy,
 )
 from .tools.function import FunctionTool
-from .tools.schema import JsonSchemaValidator, SubsetSchemaValidator
+from .tools.policy.schema import JsonSchemaValidator, SubsetSchemaValidator
 from .ports import SchemaValidator
 from .tools.decorator import DecoratedTool, ToolError, tool
 from .tools.result_truncation import TruncateToolResults
@@ -227,7 +227,7 @@ from .runtime.middleware import Middleware
 from .domain import ToolResultContext
 from .ports import ToolResultHook
 from .errors import MiddlewareError
-from .tools.gates import DeclaredSideEffectGate
+from .tools.policy.gates import DeclaredSideEffectGate
 from .observability.usage import ModelPrice, PricingTable, UsageLedger, UsageSummary
 
 from .tools.mcp.contracts import (

@@ -9,7 +9,7 @@ from pi_agent_py.api import (
     ToolCall, ToolError, ToolExecutionContext, ToolOutput, ToolValidationError, tool,
 )
 from pi_agent_py.testing import FakeProvider
-from pi_agent_py.tools.validation import validate_tool_arguments
+from pi_agent_py.tools.policy.validation import validate_tool_arguments
 
 
 def context_for(adapted: DecoratedTool) -> ToolExecutionContext:

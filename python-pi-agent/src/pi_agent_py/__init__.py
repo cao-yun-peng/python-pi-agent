@@ -10,10 +10,10 @@ from .application.runtime import (
     SessionPoolPolicy,
 )
 from .application.builder import AgentRuntimeBuilder
-from .application.subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
+from .application.supervision.subagents import RestrictedSubagentFactory, SubagentProfile, SubagentTool
 from .domain import RunParent
 from .ports import InvocationBindableTool, ToolInvocationScope
-from .tools.schema import JsonSchemaValidator, SubsetSchemaValidator
+from .tools.policy.schema import JsonSchemaValidator, SubsetSchemaValidator
 from .ports import SchemaValidator
 from .tools.decorator import DecoratedTool, ToolError, tool
 from .tools.result_truncation import TruncateToolResults
@@ -226,13 +226,13 @@ from .storage.transitions import (
     replay_session,
 )
 from .testing import FakeCompactionStrategy, FakeProvider, WaitUntilCancelled
-from .tools.approval import (
+from .tools.policy.approval import (
     DenyByDefaultApprovalPolicy,
     StaticApprovalPolicy,
 )
 from .tools.function import FunctionTool
-from .tools.gates import DeclaredSideEffectGate, TrustedToolExecutionGate
-from .tools.validation import validate_tool_arguments
+from .tools.policy.gates import DeclaredSideEffectGate, TrustedToolExecutionGate
+from .tools.policy.validation import validate_tool_arguments
 
 from .tools.mcp.contracts import (
     AllowedMcpConnections, McpCallResult, McpConnectionSpec, McpContent, McpLimits,

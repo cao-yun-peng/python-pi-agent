@@ -22,9 +22,9 @@ from ...providers.runtime import ResilientModelRuntime, DefaultRetryPolicy, Full
 from ...ports import ProviderCandidate
 from ...storage.jsonl import JsonlSessionStore
 from ...storage.model_requests import FileModelRequestStore
-from ...tools.approval import StaticApprovalPolicy
+from ...tools.policy.approval import StaticApprovalPolicy
 from ...tools.shell import BashTool
-from ...tools.gates import DeclaredSideEffectGate
+from ...tools.policy.gates import DeclaredSideEffectGate
 from ...runtime.middleware import Middleware
 from ..builder import AgentRuntimeBuilder
 from ..profiles import coding_profile

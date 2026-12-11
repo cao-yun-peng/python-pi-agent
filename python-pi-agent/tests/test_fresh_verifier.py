@@ -18,7 +18,7 @@ from pi_agent_py.api import (
     ToolDefinition,
     ToolOutput,
 )
-from pi_agent_py.application.verification import (
+from pi_agent_py.application.supervision.verification import (
     FreshContextVerifier,
     check_patch_review_ready,
     parse_verifier_verdict,

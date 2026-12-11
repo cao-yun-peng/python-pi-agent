@@ -552,7 +552,7 @@ def _escape_json_for_html_script(payload: Mapping[str, JSONValue]) -> str:
     )
 
 
-_HTML_TEMPLATE = """<!DOCTYPE html>
+_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -561,171 +561,430 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <title>__PAGE_TITLE__</title>
 <style>
 :root {
-  --bg: #0f172a;
-  --panel: #1e293b;
-  --panel-alt: #162032;
-  --border: #334155;
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --accent: #38bdf8;
-  --emerald: #10b981;
-  --amber: #f59e0b;
-  --rose: #f43f5e;
-  --indigo: #818cf8;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --bg: #ffffff;
+  --bg-subtle: #f8fafc;
+  --bg-muted: #f1f5f9;
+  --panel: #ffffff;
+  --panel-alt: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text: #0f172a;
+  --text-secondary: #334155;
+  --muted: #64748b;
+  --muted-light: #94a3b8;
+  --accent: #2563eb;
+  --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
+  --emerald: #059669;
+  --emerald-bar: #10b981;
+  --emerald-soft: #ecfdf5;
+  --emerald-border: #a7f3d0;
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --amber-border: #fde68a;
+  --rose: #e11d48;
+  --rose-bar: #f43f5e;
+  --rose-soft: #fff1f2;
+  --rose-border: #fecdd3;
+  --indigo: #4f46e5;
+  --indigo-soft: #eef2ff;
+  --indigo-border: #c7d2fe;
+  --sky-bar: #3b82f6;
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
+
 * { box-sizing: border-box; }
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
-header {
-  padding: 14px 20px;
-  background: var(--panel);
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+.page-shell {
+  max-width: 1580px;
+  margin: 0 auto;
+  padding: 20px 28px 40px;
+}
+
+/* Sticky frosted white topbar */
+header.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
+}
+.topbar-inner {
+  max-width: 1580px;
+  margin: 0 auto;
+  padding: 14px 28px;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 14px;
+}
+.brand-wrap {
+  display: flex;
+  align-items: center;
   gap: 12px;
+  min-width: 0;
+}
+.brand-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #0f172a 0%, #334155 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-xs);
+}
+.title-group { min-width: 0; }
+.title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .title-group h1 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
 .subtitle {
   color: var(--muted);
   font-size: 12px;
   font-family: var(--mono);
-  margin-top: 3px;
+  margin-top: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
-.badge {
+.subtitle-sep { color: var(--border-strong); }
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+kbd {
   display: inline-block;
+  padding: 1px 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  line-height: 1.4;
+}
+.switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.switch-label:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+.switch-label input {
+  accent-color: var(--accent);
+  margin: 0;
+  cursor: pointer;
+}
+
+/* Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-family: var(--mono);
-  font-weight: 600;
+  font-weight: 550;
+  line-height: 1.45;
   border: 1px solid var(--border);
-  background: var(--panel-alt);
-  color: var(--text);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
-.badge-emerald { border-color: rgba(16,185,129,0.5); color: #6ee7b7; background: rgba(16,185,129,0.12); }
-.badge-amber { border-color: rgba(245,158,11,0.5); color: #fcd34d; background: rgba(245,158,11,0.12); }
-.badge-rose { border-color: rgba(244,63,94,0.5); color: #fda4af; background: rgba(244,63,94,0.12); }
-.badge-indigo { border-color: rgba(129,140,248,0.5); color: #c7d2fe; background: rgba(129,140,248,0.14); }
-.badge-sky { border-color: rgba(56,189,248,0.5); color: #7dd3fc; background: rgba(56,189,248,0.12); }
+.badge-emerald { border-color: var(--emerald-border); color: var(--emerald); background: var(--emerald-soft); }
+.badge-amber { border-color: var(--amber-border); color: var(--amber); background: var(--amber-soft); }
+.badge-rose { border-color: var(--rose-border); color: var(--rose); background: var(--rose-soft); }
+.badge-indigo { border-color: var(--indigo-border); color: var(--indigo); background: var(--indigo-soft); }
+.badge-sky { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
+.badge-dark { border-color: #0f172a; color: #ffffff; background: #0f172a; }
 
+/* KPI Metrics Grid */
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 10px;
-  padding: 14px 20px 8px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+@media (max-width: 1320px) {
+  .cards-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .card {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .card-label {
   color: var(--muted);
   font-size: 11px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
 }
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  flex-shrink: 0;
+}
+.dot-emerald { background: var(--emerald-bar); }
+.dot-amber { background: var(--amber); }
+.dot-rose { background: var(--rose-bar); }
+.dot-sky { background: var(--sky-bar); }
+.dot-indigo { background: var(--indigo); }
+
 .card-value {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
   font-family: var(--mono);
-  margin: 4px 0 2px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  margin: 6px 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-meter {
+  height: 4px;
+  width: 100%;
+  background: var(--bg-muted);
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 2px 0 6px;
+}
+.card-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--emerald-bar);
+  transition: width 0.25s ease;
 }
 .card-detail {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
   font-family: var(--mono);
+  line-height: 1.4;
+  word-break: break-word;
 }
 
+/* Chart Card */
 .chart-section {
-  margin: 6px 20px 12px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  padding: 16px 20px 14px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-xs);
 }
 .chart-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 6px;
-  font-size: 12px;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.chart-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.chart-sub {
+  font-size: 11.5px;
   color: var(--muted);
+  margin-left: 8px;
+  font-weight: 400;
 }
 .legend {
   display: flex;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
-  font-family: var(--mono);
-  font-size: 11px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.legend-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
 }
 .chart-scroll {
   overflow-x: auto;
-  padding-bottom: 4px;
+  padding-bottom: 2px;
+}
+svg.trajectory-chart {
+  display: block;
+}
+svg.trajectory-chart .bar-group:hover .bar-hit {
+  fill: rgba(37, 99, 235, 0.05);
 }
 
+/* Main Workspace */
 .workspace {
   display: grid;
-  grid-template-columns: 300px 1fr;
-  gap: 14px;
-  padding: 0 20px 24px;
+  grid-template-columns: 316px minmax(0, 1fr);
+  gap: 18px;
   align-items: start;
 }
-@media (max-width: 980px) {
+@media (max-width: 1020px) {
   .workspace { grid-template-columns: 1fr; }
 }
+
+/* Sidebar */
 .sidebar {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px;
+  border-radius: var(--radius-lg);
+  padding: 14px;
   position: sticky;
-  top: 12px;
-  max-height: calc(100vh - 24px);
+  top: 78px;
+  max-height: calc(100vh - 96px);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  box-shadow: var(--shadow-xs);
+}
+.sidebar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.sidebar-title {
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.turn-counter {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 .controls-row {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   align-items: center;
 }
 button {
-  background: var(--panel-alt);
-  color: var(--text);
+  background: var(--bg);
+  color: var(--text-secondary);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  padding: 5px 11px;
   font-size: 12px;
+  font-weight: 550;
   cursor: pointer;
   font-family: var(--sans);
+  transition: all 0.14s ease;
 }
-button:hover { border-color: var(--accent); }
+button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text);
+}
+button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
 button.active {
-  background: rgba(56,189,248,0.18);
-  border-color: var(--accent);
-  color: #7dd3fc;
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 .filter-pills {
   display: flex;
@@ -733,32 +992,63 @@ button.active {
   gap: 5px;
 }
 .filter-pills button {
-  padding: 3px 8px;
+  padding: 3px 9px;
   font-size: 11px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.filter-pills button.zero {
+  color: var(--muted-light);
 }
 input[type="range"] {
   width: 100%;
   accent-color: var(--accent);
+  cursor: pointer;
 }
 .turn-list {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-right: 2px;
+  padding-right: 3px;
 }
 .turn-item {
-  padding: 8px 10px;
+  position: relative;
+  padding: 9px 11px 9px 13px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel-alt);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
   cursor: pointer;
   text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
-.turn-item:hover { border-color: var(--muted); }
+.turn-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--border);
+  transition: background 0.14s ease;
+}
+.turn-item.has-break::before { background: var(--rose-bar); }
+.turn-item.has-compaction::before { background: var(--indigo); }
+.turn-item:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
 .turn-item.selected {
-  border-color: var(--accent);
-  background: rgba(56,189,248,0.12);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  box-shadow: var(--shadow-xs);
+}
+.turn-item.selected::before {
+  background: var(--accent);
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
 }
 .turn-item-top {
   display: flex;
@@ -767,134 +1057,346 @@ input[type="range"] {
   font-family: var(--mono);
   font-size: 12px;
   font-weight: 600;
+  color: var(--text);
+}
+.turn-item-tok {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .turn-item-sub {
-  margin-top: 4px;
+  margin-top: 5px;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
+/* Main Stage */
 .main-stage {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 .section-box {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  box-shadow: var(--shadow-xs);
 }
-.section-title {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+.section-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--bg-muted);
+}
+.section-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
   gap: 8px;
 }
-.banner {
-  padding: 8px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--panel-alt);
+.section-meta-ids {
   font-family: var(--mono);
-  font-size: 12px;
-  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 3px;
+  word-break: break-all;
 }
-.banner-warn { border-color: rgba(244,63,94,0.5); background: rgba(244,63,94,0.08); }
-.banner-ok { border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.07); }
 
+/* View Tabs Bar */
+.tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.segmented {
+  display: inline-flex;
+  background: var(--bg-muted);
+  padding: 3px;
+  border-radius: 8px;
+  gap: 2px;
+}
+.segmented button {
+  border: none;
+  background: transparent;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.segmented button:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.5);
+}
+.segmented button.active {
+  background: #ffffff;
+  color: var(--text);
+  box-shadow: var(--shadow-xs);
+}
+
+/* Prefix Banner */
+.banner {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 12.5px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.banner-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 550;
+}
+.banner-metrics {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.banner-warn {
+  border-color: var(--rose-border);
+  background: var(--rose-soft);
+  color: #9f1239;
+}
+.banner-warn .banner-metrics { color: #be123c; }
+.banner-ok {
+  border-color: var(--emerald-border);
+  background: var(--emerald-soft);
+  color: #065f46;
+}
+.banner-ok .banner-metrics { color: #047857; }
+
+/* Diff Columns */
 .diff-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 14px;
 }
-@media (max-width: 1180px) {
+@media (max-width: 1220px) {
   .diff-columns { grid-template-columns: 1fr; }
 }
 .col-box {
-  background: var(--panel-alt);
+  background: var(--bg-subtle);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px;
+  border-radius: var(--radius-md);
+  padding: 12px;
   min-width: 0;
 }
 .col-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
   font-family: var(--mono);
-  margin-bottom: 8px;
-  color: var(--accent);
+  margin-bottom: 10px;
+  color: var(--text-secondary);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
 }
+
+/* Message Cards */
 .msg-card {
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 10px;
-  margin-bottom: 8px;
-  background: var(--panel);
+  border-left-width: 3px;
+  border-left-color: var(--border-strong);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 9px;
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
 }
+.msg-card:last-child { margin-bottom: 0; }
+.msg-card.role-system { border-left-color: #64748b; }
+.msg-card.role-user { border-left-color: var(--accent); }
+.msg-card.role-assistant { border-left-color: var(--indigo); }
+.msg-card.role-tool { border-left-color: var(--emerald-bar); }
+
 .msg-card.omitted {
-  border-color: rgba(244,63,94,0.6);
-  background: rgba(244,63,94,0.07);
+  border-color: var(--rose-border);
+  border-left-color: var(--rose);
+  background: var(--rose-soft);
 }
 .msg-card.injected {
-  border-color: rgba(245,158,11,0.65);
-  background: rgba(245,158,11,0.08);
+  border-color: var(--amber-border);
+  border-left-color: var(--amber);
+  background: var(--amber-soft);
+}
+.msg-card.folded {
+  border-color: var(--indigo-border);
+  border-left-color: var(--indigo);
+  background: var(--indigo-soft);
 }
 .msg-card.diverged {
-  box-shadow: 0 0 0 1px var(--rose);
+  box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.22);
+  border-color: var(--rose);
 }
+
 .msg-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  margin-bottom: 5px;
+  margin-bottom: 7px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--muted);
 }
+.role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-weight: 650;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+}
+.role-pill.role-user { background: var(--accent-soft); color: var(--accent); }
+.role-pill.role-assistant { background: var(--indigo-soft); color: var(--indigo); }
+.role-pill.role-tool { background: var(--emerald-soft); color: var(--emerald); }
+.role-pill.role-system { background: var(--bg-muted); color: #475569; }
+
+.thinking-box {
+  margin-top: 6px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--indigo-soft);
+  border: 1px solid var(--indigo-border);
+}
+.thinking-label {
+  font-size: 11px;
+  font-weight: 650;
+  font-family: var(--mono);
+  color: var(--indigo);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+
+.code-wrap {
+  position: relative;
+  margin-top: 4px;
+}
 pre.code-block {
-  margin: 4px 0 0;
-  padding: 8px;
-  background: #0b1120;
-  border: 1px solid #1e293b;
-  border-radius: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
   font-family: var(--mono);
   font-size: 12px;
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
   overflow-x: auto;
 }
+.thinking-box pre.code-block {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: var(--indigo-border);
+  color: #312e81;
+}
+.code-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+}
 .toggle-link {
-  background: none;
-  border: none;
+  background: transparent;
+  border: 1px solid var(--border);
   color: var(--accent);
-  padding: 2px 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--mono);
+  font-weight: 550;
+  cursor: pointer;
+}
+.toggle-link:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+.copy-btn {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  padding: 2px 8px;
+  border-radius: 999px;
   font-size: 11px;
   font-family: var(--mono);
   cursor: pointer;
+  margin-left: auto;
+}
+.copy-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+/* Tool Cards */
+.tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
 }
 .tool-card {
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px;
-  margin-bottom: 8px;
-  background: var(--panel-alt);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: var(--bg);
+  box-shadow: var(--shadow-xs);
 }
+.tool-card.tool-err {
+  border-color: var(--rose-border);
+  background: #fffafb;
+}
+.tool-sublabel {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-family: var(--mono);
+  margin: 8px 0 4px;
+}
+
 .empty-state {
-  padding: 24px;
+  padding: 28px 16px;
   text-align: center;
   color: var(--muted);
   font-family: var(--mono);
+  font-size: 12px;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
 }
 </style>
 </head>
@@ -913,7 +1415,9 @@ pre.code-block {
   const state = {
     selectedIndex: TURNS.length > 0 ? 1 : 0,
     filter: "all",
-    expandAll: false
+    expandAll: false,
+    viewTab: "all",
+    diffOnly: false
   };
 
   function el(tag, attrs) {
@@ -926,6 +1430,7 @@ pre.code-block {
         else if (k === "oninput") node.addEventListener("input", v);
         else if (k === "onchange") node.addEventListener("change", v);
         else if (k === "checked") node.checked = Boolean(v);
+        else if (k === "disabled") node.disabled = Boolean(v);
         else node.setAttribute(k, String(v));
       }
     }
@@ -940,7 +1445,8 @@ pre.code-block {
     if (attrs) {
       for (const [k, v] of Object.entries(attrs)) {
         if (v === null || v === undefined) continue;
-        if (k === "onclick") node.addEventListener("click", v);
+        if (k === "className") node.setAttribute("class", String(v));
+        else if (k === "onclick") node.addEventListener("click", v);
         else node.setAttribute(k, String(v));
       }
     }
@@ -967,6 +1473,19 @@ pre.code-block {
     return typeof n === "number" ? n.toLocaleString("en-US") : "0";
   }
 
+  function fmtCompact(n) {
+    if (typeof n !== "number") return "0";
+    if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+    if (n >= 1000) return (n / 1000).toFixed(1) + "k";
+    return String(Math.round(n));
+  }
+
+  function fmtDuration(ms) {
+    if (typeof ms !== "number") return null;
+    if (ms >= 1000) return (ms / 1000).toFixed(2) + "s";
+    return Math.round(ms) + " ms";
+  }
+
   function badge(text, variant) {
     const cls = variant ? "badge badge-" + variant : "badge";
     return el("span", { className: cls }, text);
@@ -980,128 +1499,255 @@ pre.code-block {
     return (t.tool_executions || []).some(c => c.is_error || c.timed_out);
   }
 
-  function matchesFilter(t) {
-    if (state.filter === "prefix") return Boolean(t.prefix_changed);
-    if (state.filter === "compaction") return Boolean(t.compaction_before_turn);
-    if (state.filter === "reread") return turnHasDupRead(t);
-    if (state.filter === "error") return turnHasError(t);
-    if (state.filter === "uncommitted") return t.status === "uncommitted_request";
+  function matchesFilter(t, filterKey) {
+    const f = filterKey || state.filter;
+    if (f === "prefix") return Boolean(t.prefix_changed);
+    if (f === "compaction") return Boolean(t.compaction_before_turn);
+    if (f === "reread") return turnHasDupRead(t);
+    if (f === "error") return turnHasError(t);
+    if (f === "uncommitted") return t.status === "uncommitted_request";
     return true;
+  }
+
+  function getModelLabel() {
+    for (const t of TURNS) {
+      if (t.recorded_request && t.recorded_request.target) {
+        const tgt = t.recorded_request.target;
+        if (tgt.provider && tgt.model) return tgt.provider + " / " + tgt.model;
+        if (tgt.model) return tgt.model;
+      }
+    }
+    return null;
+  }
+
+  function copyButton(text) {
+    const btn = el("button", {
+      className: "copy-btn",
+      type: "button",
+      onclick: function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            btn.textContent = "Copied";
+            setTimeout(function () { btn.textContent = "Copy"; }, 1200);
+          }).catch(function () {
+            btn.textContent = "Copy failed";
+            setTimeout(function () { btn.textContent = "Copy"; }, 1200);
+          });
+        }
+      }
+    }, "Copy");
+    return btn;
   }
 
   function collapsibleText(text, maxChars) {
     const str = String(text || "");
-    if (state.expandAll || str.length <= maxChars) {
-      return el("pre", { className: "code-block" }, str);
+    const needsCollapse = !state.expandAll && str.length > maxChars;
+    let expanded = !needsCollapse;
+    const pre = el("pre", { className: "code-block" }, expanded ? str : (str.slice(0, maxChars) + "\n..."));
+    const actions = el("div", { className: "code-actions" });
+
+    if (needsCollapse) {
+      const toggleBtn = el("button", {
+        className: "toggle-link",
+        type: "button",
+        onclick: function () {
+          expanded = !expanded;
+          pre.textContent = expanded ? str : (str.slice(0, maxChars) + "\n...");
+          toggleBtn.textContent = expanded
+            ? "Collapse (" + fmtInt(str.length) + " chars)"
+            : "Expand full (" + fmtInt(str.length) + " chars)";
+        }
+      }, "Expand full (" + fmtInt(str.length) + " chars)");
+      actions.appendChild(toggleBtn);
     }
-    let expanded = false;
-    const pre = el("pre", { className: "code-block" }, str.slice(0, maxChars) + " ...");
-    const btn = el("button", {
-      className: "toggle-link",
-      type: "button",
-      onclick: function () {
-        expanded = !expanded;
-        pre.textContent = expanded ? str : (str.slice(0, maxChars) + " ...");
-        btn.textContent = expanded
-          ? "Collapse (" + fmtInt(str.length) + " chars)"
-          : "Expand full (" + fmtInt(str.length) + " chars)";
-      }
-    }, "Expand full (" + fmtInt(str.length) + " chars)");
-    return el("div", null, pre, btn);
+
+    if (str.length > 0 && navigator.clipboard) {
+      actions.appendChild(copyButton(str));
+    }
+
+    return el("div", { className: "code-wrap" }, pre, actions.childNodes.length > 0 ? actions : null);
+  }
+
+  function makeBrandSvg() {
+    return svgEl("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" },
+      svgEl("circle", { cx: 12, cy: 12, r: 9 }),
+      svgEl("polyline", { points: "12 7 12 12 15.5 14" })
+    );
+  }
+
+  function makeStatusSvg(isWarn) {
+    if (isWarn) {
+      return svgEl("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", style: "flex-shrink:0;" },
+        svgEl("path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }),
+        svgEl("line", { x1: 12, y1: 9, x2: 12, y2: 13 }),
+        svgEl("line", { x1: 12, y1: 17, x2: 12.01, y2: 17 })
+      );
+    }
+    return svgEl("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", style: "flex-shrink:0;" },
+      svgEl("path", { d: "M22 11.08V12a10 10 0 1 1-5.93-9.14" }),
+      svgEl("polyline", { points: "22 4 12 14.01 9 11.01" })
+    );
   }
 
   function renderHeader() {
+    const modelLabel = getModelLabel();
     const badges = [
-      badge("topology=" + DATA.topology, "sky"),
-      badge("segments=" + DATA.segment_count, null),
-      badge("version=" + DATA.final_version, null)
+      badge(DATA.topology, "sky"),
+      badge("segments: " + DATA.segment_count, null),
+      badge("v" + DATA.final_version, null)
     ];
     if (META.status !== undefined && META.status !== null) {
-      badges.push(badge("status=" + META.status, META.status === "completed" ? "emerald" : "amber"));
+      badges.push(badge("status: " + META.status, META.status === "completed" ? "emerald" : "amber"));
     }
     if (META.resolved !== undefined && META.resolved !== null) {
-      badges.push(badge("resolved=" + META.resolved, META.resolved ? "emerald" : "rose"));
+      badges.push(badge(META.resolved ? "resolved" : "unresolved", META.resolved ? "emerald" : "rose"));
     }
-    return el("header", null,
-      el("div", { className: "title-group" },
-        el("h1", null, "pi-agent-py Time-Travel Trajectory Inspector", badges),
-        el("div", { className: "subtitle" },
-          "session=" + DATA.session_id + " | source=" + DATA.source_label + " | Use Left/Right arrows to step turns"
+    if (META.verification_status) {
+      badges.push(badge("verify: " + META.verification_status, META.current_patch_verified ? "emerald" : "amber"));
+    }
+
+    const subtitleParts = [
+      el("span", null, "session: " + DATA.session_id)
+    ];
+    if (DATA.source_label && DATA.source_label !== DATA.session_id) {
+      subtitleParts.push(el("span", { className: "subtitle-sep" }, "/"));
+      subtitleParts.push(el("span", null, "source: " + DATA.source_label));
+    }
+    if (modelLabel) {
+      subtitleParts.push(el("span", { className: "subtitle-sep" }, "/"));
+      subtitleParts.push(el("span", null, "model: " + modelLabel));
+    }
+
+    return el("header", { className: "topbar" },
+      el("div", { className: "topbar-inner" },
+        el("div", { className: "brand-wrap" },
+          el("div", { className: "brand-icon" }, makeBrandSvg()),
+          el("div", { className: "title-group" },
+            el("div", { className: "title-row" },
+              el("h1", null, "Trajectory Inspector"),
+              badges
+            ),
+            el("div", { className: "subtitle" }, subtitleParts)
+          )
+        ),
+        el("div", { className: "header-actions" },
+          el("span", { className: "kbd-hint" },
+            el("kbd", null, "←"),
+            el("kbd", null, "→"),
+            "step turns"
+          ),
+          el("label", { className: "switch-label" },
+            el("input", {
+              type: "checkbox",
+              checked: state.expandAll,
+              onchange: function (e) {
+                state.expandAll = Boolean(e.target.checked);
+                render();
+              }
+            }),
+            "Expand all"
+          )
         )
-      ),
-      el("label", { style: "font-size:12px;color:var(--muted);cursor:pointer;display:flex;align-items:center;gap:6px;" },
-        el("input", {
-          type: "checkbox",
-          checked: state.expandAll,
-          onchange: function (e) {
-            state.expandAll = Boolean(e.target.checked);
-            render();
-          }
-        }),
-        "Expand all long messages"
       )
     );
   }
 
   function renderCards() {
-    const cachePct = ((DIAG.cache_hit_ratio || 0) * 100).toFixed(1) + "%";
+    const cacheRatio = Math.max(0, Math.min(1, DIAG.cache_hit_ratio || 0));
+    const cachePct = (cacheRatio * 100).toFixed(1) + "%";
     const growth = typeof DIAG.input_growth_ratio === "number"
       ? DIAG.input_growth_ratio.toFixed(2) + "x"
       : "n/a";
     const reasons = Object.entries(DIAG.prefix_breaks_by_reason || {})
-      .map(kv => kv[0] + ":" + kv[1]).join(", ") || "none";
+      .map(kv => kv[0] + ": " + kv[1]).join(", ") || "none";
     const editFailures = Object.entries(DIAG.edit_failures_by_reason || {})
-      .map(kv => kv[0] + ":" + kv[1]).join(", ") || "0";
+      .map(kv => kv[0] + ": " + kv[1]).join(", ") || "none";
+    const breakCount = (DIAG.prefix_break_turns || []).length;
+    const costParts = [];
+    if (typeof DIAG.cache_aware_cost === "number") costParts.push("cache-aware $" + DIAG.cache_aware_cost.toFixed(4));
+    if (typeof DIAG.conservative_cost === "number") costParts.push("base $" + DIAG.conservative_cost.toFixed(4));
+
+    const tokenDetail = "peak " + fmtCompact(DIAG.peak_input_tokens) + " | growth " + growth +
+      (costParts.length > 0 ? " | " + costParts.join(" / ") : "");
+
+    const cacheDetail = "breaks: " + fmtInt(breakCount) + " (" + reasons + ")" +
+      (DIAG.prefix_break_recomputed_input_tokens > 0
+        ? " | recomputed " + fmtCompact(DIAG.prefix_break_recomputed_input_tokens)
+        : "");
 
     return el("div", { className: "cards-grid" },
       el("div", { className: "card" },
-        el("div", { className: "card-label" }, "Turns & Compactions"),
+        el("div", { className: "card-top" },
+          el("div", { className: "card-label" }, "Turns & Compactions"),
+          el("span", { className: "status-dot " + (DIAG.uncommitted_turns > 0 ? "dot-amber" : "dot-sky") })
+        ),
         el("div", { className: "card-value" }, fmtInt(DIAG.total_turns) + " turns"),
         el("div", { className: "card-detail" },
-          "committed=" + fmtInt(DIAG.committed_turns) +
-          ", uncommitted=" + fmtInt(DIAG.uncommitted_turns) +
-          ", compactions=" + fmtInt(DIAG.compaction_events)
+          "committed " + fmtInt(DIAG.committed_turns) +
+          " · uncommitted " + fmtInt(DIAG.uncommitted_turns) +
+          " · compact " + fmtInt(DIAG.compaction_events)
         )
       ),
       el("div", { className: "card" },
-        el("div", { className: "card-label" }, "Input / Output Tokens"),
-        el("div", { className: "card-value" }, fmtInt(DIAG.input_tokens) + " / " + fmtInt(DIAG.output_tokens)),
-        el("div", { className: "card-detail" }, "peak_turn=" + fmtInt(DIAG.peak_input_tokens) + ", growth=" + growth)
+        el("div", { className: "card-top" },
+          el("div", { className: "card-label" }, "Token Volume"),
+          el("span", { className: "status-dot dot-sky" })
+        ),
+        el("div", { className: "card-value", title: fmtInt(DIAG.input_tokens) + " in / " + fmtInt(DIAG.output_tokens) + " out" },
+          fmtCompact(DIAG.input_tokens) + " / " + fmtCompact(DIAG.output_tokens)
+        ),
+        el("div", { className: "card-detail" }, tokenDetail)
       ),
       el("div", { className: "card" },
-        el("div", { className: "card-label" }, "KV Prefix Cache & Breaks"),
-        el("div", { className: "card-value" }, cachePct + " cached"),
-        el("div", { className: "card-detail" },
-          "breaks=" + fmtInt((DIAG.prefix_break_turns || []).length) + " (" + reasons + ")"
-        )
+        el("div", { className: "card-top" },
+          el("div", { className: "card-label" }, "KV Prefix Cache"),
+          el("span", { className: "status-dot " + (breakCount > 0 ? "dot-rose" : "dot-emerald") })
+        ),
+        el("div", { className: "card-value" }, cachePct),
+        el("div", { className: "card-meter" },
+          el("div", {
+            className: "card-meter-fill",
+            style: "width:" + (cacheRatio * 100).toFixed(1) + "%;background:" + (cacheRatio >= 0.5 ? "var(--emerald-bar)" : (cacheRatio >= 0.2 ? "var(--amber)" : "var(--rose-bar)")) + ";"
+          })
+        ),
+        el("div", { className: "card-detail" }, cacheDetail)
       ),
       el("div", { className: "card" },
-        el("div", { className: "card-label" }, "Exploration Redundancy"),
+        el("div", { className: "card-top" },
+          el("div", { className: "card-label" }, "Exploration Redundancy"),
+          el("span", { className: "status-dot " + (DIAG.duplicate_read_count > 0 ? "dot-amber" : "dot-emerald") })
+        ),
         el("div", { className: "card-value" }, fmtInt(DIAG.duplicate_read_count) + " re-reads"),
         el("div", { className: "card-detail" },
-          "post_trim=" + fmtInt(DIAG.post_trim_duplicate_read_count) +
-          ", dup_search=" + fmtInt(DIAG.duplicate_search_count)
+          "post-trim " + fmtInt(DIAG.post_trim_duplicate_read_count) +
+          " · dup-search " + fmtInt(DIAG.duplicate_search_count)
         )
       ),
       el("div", { className: "card" },
-        el("div", { className: "card-label" }, "Tool & Edit Friction"),
+        el("div", { className: "card-top" },
+          el("div", { className: "card-label" }, "Tool & Edit Friction"),
+          el("span", { className: "status-dot " + (DIAG.tool_error_count > 0 ? "dot-rose" : "dot-emerald") })
+        ),
         el("div", { className: "card-value" }, fmtInt(DIAG.tool_error_count) + " / " + fmtInt(DIAG.total_tool_calls) + " errs"),
         el("div", { className: "card-detail" },
-          "edits=" + fmtInt(DIAG.edit_attempts) + " (" + editFailures + "), timeouts=" + fmtInt(DIAG.tool_timeout_count)
+          "edits " + fmtInt(DIAG.edit_attempts) + " (" + editFailures + ") · timeouts " + fmtInt(DIAG.tool_timeout_count)
         )
       ),
       el("div", { className: "card" },
-        el("div", { className: "card-label" }, "Tail Convergence"),
+        el("div", { className: "card-top" },
+          el("div", { className: "card-label" }, "Tail Convergence"),
+          el("span", { className: "status-dot dot-indigo" })
+        ),
         el("div", { className: "card-value" },
           (DIAG.turns_after_last_edit === null || DIAG.turns_after_last_edit === undefined)
             ? "no edits"
             : ("+" + DIAG.turns_after_last_edit + " post-edit")
         ),
         el("div", { className: "card-detail" },
-          "post_accepted_verify=" +
+          "post-verify " +
           (DIAG.turns_after_first_accepted_verify === null || DIAG.turns_after_first_accepted_verify === undefined
             ? "n/a"
-            : ("+" + DIAG.turns_after_first_accepted_verify))
+            : ("+" + DIAG.turns_after_first_accepted_verify + " turns"))
         )
       )
     );
@@ -1116,20 +1762,43 @@ pre.code-block {
       return (t.canonical_messages || []).length;
     });
     const maxVal = Math.max(1, ...values);
-    const barStep = 28;
-    const chartHeight = 110;
-    const topPad = 22;
-    const bottomPad = 20;
+    const leftPad = 48;
+    const rightPad = 20;
+    const topPad = 26;
+    const bottomPad = 26;
+    const chartHeight = 132;
     const totalHeight = chartHeight + topPad + bottomPad;
-    const width = Math.max(480, TURNS.length * barStep + 24);
+    const barStep = 34;
+    const barWidth = 18;
+    const width = Math.max(640, leftPad + TURNS.length * barStep + rightPad);
+
+    const gridLines = [0, 0.5, 1].map(frac => {
+      const y = topPad + Math.round(chartHeight * (1 - frac));
+      const labelVal = Math.round(maxVal * frac);
+      return svgEl("g", null,
+        svgEl("line", {
+          x1: leftPad, y1: y, x2: width - rightPad, y2: y,
+          stroke: frac === 0 ? "#cbd5e1" : "#f1f5f9",
+          "stroke-width": 1,
+          "stroke-dasharray": frac === 0 ? null : "3 3"
+        }),
+        svgEl("text", {
+          x: leftPad - 8, y: y + 3.5,
+          "text-anchor": "end",
+          fill: "#94a3b8",
+          "font-size": "10",
+          "font-family": "ui-monospace, monospace"
+        }, hasUsage ? fmtCompact(labelVal) : String(labelVal))
+      );
+    });
 
     const bars = TURNS.map((t, i) => {
       const val = values[i];
-      const h = Math.max(3, Math.round((val / maxVal) * chartHeight));
+      const h = Math.max(4, Math.round((val / maxVal) * chartHeight));
       const cachedVal = (hasUsage && t.usage && t.usage.cached_input_tokens) ? t.usage.cached_input_tokens : 0;
       const cachedH = hasUsage && val > 0 ? Math.min(h, Math.round((cachedVal / maxVal) * chartHeight)) : 0;
       const uncachedH = h - cachedH;
-      const x = 12 + i * barStep;
+      const x = leftPad + 10 + i * barStep;
       const yUncached = topPad + (chartHeight - h);
       const yCached = yUncached + uncachedH;
       const isSelected = t.index === state.selectedIndex;
@@ -1140,73 +1809,111 @@ pre.code-block {
       if (turnHasDupRead(t)) markers.push("R");
       if (turnHasError(t)) markers.push("E");
 
+      const tooltipLines = [
+        "Turn #" + t.index + " (req " + t.request_number + ")",
+        hasUsage
+          ? ("Input: " + fmtInt(val) + " | Cached: " + fmtInt(cachedVal))
+          : ("Messages: " + fmtInt(val)),
+        "Prefix: " + (t.prefix_changed ? ("BROKEN (" + t.prefix_change_reason + ")") : t.prefix_change_reason)
+      ];
+
       return svgEl("g", {
+        className: "bar-group",
         style: "cursor:pointer;",
         onclick: function () {
           state.selectedIndex = t.index;
           render();
         }
       },
-        isSelected ? svgEl("rect", {
-          x: x - 3, y: 2, width: 22, height: totalHeight - 4,
-          rx: 4, fill: "rgba(56,189,248,0.16)", stroke: "#38bdf8", "stroke-width": 1
-        }) : null,
+        svgEl("title", null, tooltipLines.join("\n")),
+        svgEl("rect", {
+          className: "bar-hit",
+          x: x - 6, y: 4, width: barWidth + 12, height: totalHeight - 8,
+          rx: 7,
+          fill: isSelected ? "rgba(37, 99, 235, 0.08)" : "transparent",
+          stroke: isSelected ? "#2563eb" : "none",
+          "stroke-width": isSelected ? 1.25 : 0
+        }),
         uncachedH > 0 ? svgEl("rect", {
-          x: x, y: yUncached, width: 16, height: uncachedH,
-          rx: 2, fill: t.prefix_changed ? "#f43f5e" : "#38bdf8"
+          x: x, y: yUncached, width: barWidth, height: uncachedH,
+          rx: 3, fill: t.prefix_changed ? "#f43f5e" : "#3b82f6"
         }) : null,
         cachedH > 0 ? svgEl("rect", {
-          x: x, y: yCached, width: 16, height: cachedH,
-          rx: 2, fill: "#10b981"
+          x: x, y: yCached, width: barWidth, height: cachedH,
+          rx: 3, fill: "#10b981"
         }) : null,
         markers.length > 0 ? svgEl("text", {
-          x: x + 8, y: 14, "text-anchor": "middle",
-          fill: "#fcd34d", "font-size": "9", "font-family": "monospace"
+          x: x + barWidth / 2, y: 17, "text-anchor": "middle",
+          fill: t.prefix_changed ? "#e11d48" : "#d97706",
+          "font-size": "9.5", "font-weight": "700", "font-family": "ui-monospace, monospace"
         }, markers.join("")) : null,
         svgEl("text", {
-          x: x + 8, y: totalHeight - 5, "text-anchor": "middle",
-          fill: "#94a3b8", "font-size": "10", "font-family": "monospace"
+          x: x + barWidth / 2, y: totalHeight - 8, "text-anchor": "middle",
+          fill: isSelected ? "#2563eb" : "#64748b",
+          "font-weight": isSelected ? "700" : "500",
+          "font-size": "10.5", "font-family": "ui-monospace, monospace"
         }, String(t.index))
       );
     });
 
-    return el("div", { className: "chart-section" },
+    function legendDot(color, label) {
+      return el("span", { className: "legend-item" },
+        el("span", { className: "legend-swatch", style: "background:" + color + ";" }),
+        label
+      );
+    }
+
+    return el("section", { className: "chart-section" },
       el("div", { className: "chart-header" },
-        el("span", null, hasUsage
-          ? "Turn Input Token Growth & Prefix Stability (click any bar to jump)"
-          : "Turn Message Count Progression (no model_usage trace attached; click any bar to jump)"),
+        el("div", null,
+          el("span", { className: "chart-title" }, hasUsage
+            ? "Input Token Growth & Prefix Stability"
+            : "Message Count Progression"),
+          el("span", { className: "chart-sub" }, hasUsage
+            ? "Click any turn bar to inspect"
+            : "No model_usage trace attached · click any bar to inspect")
+        ),
         el("div", { className: "legend" },
-          el("span", null, "[Green = Cached Input]"),
-          el("span", null, "[Blue = Uncached Append]"),
-          el("span", null, "[Red = Prefix Break (P)]"),
-          el("span", null, "[C = Compaction | R = Re-read | E = Tool Error]")
+          legendDot("#10b981", "Cached Input"),
+          legendDot("#3b82f6", "Uncached Append"),
+          legendDot("#f43f5e", "Prefix Break (P)"),
+          el("span", { className: "legend-item", style: "font-family:var(--mono);font-size:11px;" },
+            "C Compact · R Re-read · E Error"
+          )
         )
       ),
       el("div", { className: "chart-scroll" },
-        svgEl("svg", { width: width, height: totalHeight }, bars)
+        svgEl("svg", { className: "trajectory-chart", width: width, height: totalHeight }, gridLines, bars)
       )
     );
   }
 
   function renderSidebar() {
     const filters = [
-      ["all", "All (" + TURNS.length + ")"],
+      ["all", "All"],
       ["prefix", "Prefix Breaks"],
       ["compaction", "Compactions"],
       ["reread", "Re-reads"],
-      ["error", "Tool Errors"],
+      ["error", "Errors"],
       ["uncommitted", "Uncommitted"]
     ];
-    const visibleTurns = TURNS.filter(matchesFilter);
+    const visibleTurns = TURNS.filter(t => matchesFilter(t, state.filter));
 
     return el("aside", { className: "sidebar" },
+      el("div", { className: "sidebar-head" },
+        el("span", { className: "sidebar-title" }, "Timeline"),
+        el("span", { className: "turn-counter" },
+          TURNS.length > 0 ? ("Turn " + state.selectedIndex + " / " + TURNS.length) : "0 turns"
+        )
+      ),
       el("div", { className: "controls-row" },
         el("button", {
           type: "button",
+          disabled: state.selectedIndex <= 1,
           onclick: function () {
             if (state.selectedIndex > 1) { state.selectedIndex -= 1; render(); }
           }
-        }, "Prev"),
+        }, "← Prev"),
         el("input", {
           type: "range",
           min: TURNS.length > 0 ? 1 : 0,
@@ -1219,20 +1926,30 @@ pre.code-block {
         }),
         el("button", {
           type: "button",
+          disabled: state.selectedIndex >= TURNS.length,
           onclick: function () {
             if (state.selectedIndex < TURNS.length) { state.selectedIndex += 1; render(); }
           }
-        }, "Next")
+        }, "Next →")
       ),
       el("div", { className: "filter-pills" },
-        filters.map(pair => el("button", {
-          type: "button",
-          className: state.filter === pair[0] ? "active" : "",
-          onclick: function () {
-            state.filter = pair[0];
-            render();
-          }
-        }, pair[1]))
+        filters.map(pair => {
+          const count = pair[0] === "all"
+            ? TURNS.length
+            : TURNS.filter(t => matchesFilter(t, pair[0])).length;
+          const cls = [
+            state.filter === pair[0] ? "active" : "",
+            count === 0 && pair[0] !== "all" ? "zero" : ""
+          ].filter(Boolean).join(" ");
+          return el("button", {
+            type: "button",
+            className: cls,
+            onclick: function () {
+              state.filter = pair[0];
+              render();
+            }
+          }, pair[1] + " (" + count + ")");
+        })
       ),
       el("div", { className: "turn-list" },
         visibleTurns.length === 0
@@ -1240,21 +1957,34 @@ pre.code-block {
           : visibleTurns.map(t => {
               const pills = [];
               if (t.status === "uncommitted_request") pills.push(badge("uncommitted", "rose"));
-              if (t.prefix_changed) pills.push(badge("break:" + t.prefix_change_reason, "rose"));
+              if (t.prefix_changed) pills.push(badge("break: " + t.prefix_change_reason, "rose"));
               if (t.compaction_before_turn) pills.push(badge("compacted", "indigo"));
               if (turnHasDupRead(t)) pills.push(badge("re-read", "amber"));
               if (turnHasError(t)) pills.push(badge("tool-err", "rose"));
-              const tokLabel = t.usage ? (fmtInt(t.usage.input_tokens) + " in") : ("v" + t.canonical_version_before);
+              const toolCount = (t.tool_executions || []).length;
+              if (toolCount > 0) pills.push(badge(toolCount + (toolCount === 1 ? " tool" : " tools"), null));
+
+              const tokLabel = t.usage
+                ? (fmtCompact(t.usage.input_tokens) + " in")
+                : ("v" + t.canonical_version_before);
+
+              const itemCls = [
+                "turn-item",
+                t.index === state.selectedIndex ? "selected" : "",
+                t.prefix_changed ? "has-break" : "",
+                t.compaction_before_turn ? "has-compaction" : ""
+              ].filter(Boolean).join(" ");
+
               return el("div", {
-                className: "turn-item" + (t.index === state.selectedIndex ? " selected" : ""),
+                className: itemCls,
                 onclick: function () {
                   state.selectedIndex = t.index;
                   render();
                 }
               },
                 el("div", { className: "turn-item-top" },
-                  el("span", null, "Turn #" + t.index + " (req " + t.request_number + ")"),
-                  el("span", { style: "color:var(--muted);" }, tokLabel)
+                  el("span", null, "Turn #" + t.index),
+                  el("span", { className: "turn-item-tok" }, tokLabel)
                 ),
                 pills.length > 0 ? el("div", { className: "turn-item-sub" }, pills) : null
               );
@@ -1264,20 +1994,25 @@ pre.code-block {
   }
 
   function renderMessageCard(msg, idx, extraTags, cardClass) {
+    const role = String(msg.role || "unknown");
+    const roleCls = "role-" + role;
     const callsSummary = (msg.tool_calls || []).map(c => c.name + "(" + c.id + ")").join(", ");
-    return el("div", { className: "msg-card" + (cardClass ? " " + cardClass : "") },
+    const fullCls = ["msg-card", roleCls, cardClass || ""].filter(Boolean).join(" ");
+
+    return el("div", { className: fullCls },
       el("div", { className: "msg-meta" },
-        el("strong", { style: "color:var(--text);" }, "#" + idx + " [" + msg.role + "]"),
-        msg.tool_name ? badge("tool=" + msg.tool_name, null) : null,
+        el("span", { style: "color:var(--muted);font-weight:600;" }, "#" + idx),
+        el("span", { className: "role-pill " + roleCls }, role),
+        msg.tool_name ? badge("tool: " + msg.tool_name, null) : null,
         msg.is_error ? badge("error", "rose") : null,
         callsSummary ? badge("calls: " + callsSummary, "sky") : null,
         extraTags
       ),
-      msg.thinking ? el("div", null,
-        el("div", { style: "font-size:11px;color:var(--indigo);font-family:var(--mono);" }, "thinking:"),
-        collapsibleText(msg.thinking, 280)
+      msg.thinking ? el("div", { className: "thinking-box" },
+        el("div", { className: "thinking-label" }, "Thinking (" + fmtInt(msg.thinking.length) + " chars)"),
+        collapsibleText(msg.thinking, 320)
       ) : null,
-      msg.content ? collapsibleText(msg.content, 420) : null
+      msg.content ? collapsibleText(msg.content, 480) : null
     );
   }
 
@@ -1288,40 +2023,116 @@ pre.code-block {
     const turn = TURNS[state.selectedIndex - 1] || TURNS[0];
     const omittedSet = new Set(turn.omitted_canonical_indices || []);
     const injectedSet = new Set(turn.injected_request_indices || []);
+    const foldedSet = new Set(turn.folded_request_indices || []);
     const preservedPct = ((turn.prefix_preserved_ratio || 0) * 100).toFixed(1) + "%";
+    const turnDur = fmtDuration(turn.duration_ms);
+    const turnCachePct = (turn.usage && turn.usage.input_tokens > 0)
+      ? (((turn.usage.cached_input_tokens || 0) / turn.usage.input_tokens) * 100).toFixed(1) + "% cached"
+      : null;
 
     const prefixBanner = turn.prefix_changed
       ? el("div", { className: "banner banner-warn" },
-          "KV PREFIX BROKEN at request message #" + turn.prefix_divergence_index +
-          " | reason=" + turn.prefix_change_reason +
-          " | shared_prefix_messages=" + turn.shared_prefix_messages +
-          " (" + preservedPct + " of previous request preserved)"
+          el("div", { className: "banner-main" },
+            makeStatusSvg(true),
+            el("span", null, "KV Prefix Broken at request message #" + turn.prefix_divergence_index + " (" + turn.prefix_change_reason + ")")
+          ),
+          el("div", { className: "banner-metrics" },
+            el("span", null, "shared_prefix: " + turn.shared_prefix_messages),
+            el("span", null, "preserved: " + preservedPct)
+          )
         )
       : el("div", { className: "banner banner-ok" },
-          "KV Prefix Intact (" + turn.prefix_change_reason +
-          ") | shared_prefix_messages=" + turn.shared_prefix_messages +
-          " (" + preservedPct + " preserved)"
+          el("div", { className: "banner-main" },
+            makeStatusSvg(false),
+            el("span", null, "KV Prefix Intact (" + turn.prefix_change_reason + ")")
+          ),
+          el("div", { className: "banner-metrics" },
+            el("span", null, "shared_prefix: " + turn.shared_prefix_messages),
+            el("span", null, "preserved: " + preservedPct)
+          )
         );
 
     const compactionBox = turn.compaction_before_turn
-      ? el("div", { className: "section-box" },
-          el("div", { className: "section-title" },
-            el("span", null, "Durable Compaction Applied Before This Turn"),
+      ? el("section", { className: "section-box" },
+          el("div", { className: "section-header" },
+            el("h2", { className: "section-title" }, "Durable Compaction Applied Before This Turn"),
             badge(
               "replaced " + turn.compaction_before_turn.replaced_message_count +
               " msgs at index " + turn.compaction_before_turn.replace_start,
               "indigo"
             )
           ),
-          collapsibleText(turn.compaction_before_turn.summary_message.content, 500)
+          collapsibleText(turn.compaction_before_turn.summary_message.content, 520)
         )
       : null;
 
-    const canonicalList = (turn.canonical_messages || []).map((m, idx) => {
+    const assistantSection = el("section", { className: "section-box" },
+      el("div", { className: "section-header" },
+        el("h2", { className: "section-title" },
+          "Assistant Output & Tool Executions",
+          badge(((turn.tool_executions || []).length) + " calls", null)
+        ),
+        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;" },
+          turn.finish_reason ? badge("finish: " + turn.finish_reason, "sky") : null,
+          badge("attempts: " + turn.physical_attempts, null),
+          turnDur ? badge(turnDur, null) : null
+        )
+      ),
+      turn.assistant_message
+        ? renderMessageCard(turn.assistant_message, "assistant", [], "")
+        : el("div", { className: "banner banner-warn" },
+            el("div", { className: "banner-main" },
+              makeStatusSvg(true),
+              el("span", null, "No committed assistant message (request was cancelled, timed out, or failed in flight).")
+            )
+          ),
+      (turn.tool_executions || []).length > 0
+        ? el("div", { className: "tool-list" },
+            (turn.tool_executions || []).map(tc => {
+              const tags = [
+                badge(tc.outcome, tc.is_error ? "rose" : "emerald")
+              ];
+              const tcDur = fmtDuration(tc.duration_ms);
+              if (tcDur) tags.push(badge(tcDur, null));
+              if (tc.duplicate_read) {
+                tags.push(badge(tc.post_trim_duplicate_read ? "POST-TRIM RE-READ" : "DUPLICATE READ", "amber"));
+              }
+              if (tc.duplicate_search) tags.push(badge("DUPLICATE SEARCH", "amber"));
+              if (tc.edit_failure_reason) tags.push(badge("EDIT FAIL: " + tc.edit_failure_reason, "rose"));
+              if (tc.timed_out) tags.push(badge("TIMEOUT", "rose"));
+              if (tc.recovered) tags.push(badge("RECOVERED", "amber"));
+              if (tc.verify_accepted === true) tags.push(badge("VERIFY ACCEPTED", "emerald"));
+              if (tc.verify_accepted === false) tags.push(badge("VERIFY REJECTED", "rose"));
+
+              return el("div", { className: "tool-card" + (tc.is_error || tc.timed_out ? " tool-err" : "") },
+                el("div", { className: "msg-meta" },
+                  el("span", { className: "role-pill role-tool" }, tc.tool_name),
+                  el("span", { style: "color:var(--muted);" }, tc.call_id),
+                  tags
+                ),
+                el("div", { className: "tool-sublabel" }, "Arguments"),
+                collapsibleText(JSON.stringify(tc.arguments, null, 2), 380),
+                tc.result_content !== null && tc.result_content !== undefined
+                  ? el("div", null,
+                      el("div", { className: "tool-sublabel" }, "Result"),
+                      collapsibleText(tc.result_content, 520)
+                    )
+                  : null
+              );
+            })
+          )
+        : null
+    );
+
+    const canonicalMessages = turn.canonical_messages || [];
+    const canonicalList = [];
+    for (let idx = 0; idx < canonicalMessages.length; idx++) {
+      const m = canonicalMessages[idx];
       const isOmitted = omittedSet.has(idx);
+      if (state.diffOnly && !isOmitted) continue;
       const tags = isOmitted ? [badge("OMITTED FROM REQUEST", "rose")] : [];
-      return renderMessageCard(m, idx, tags, isOmitted ? "omitted" : "");
-    });
+      canonicalList.push(renderMessageCard(m, idx, tags, isOmitted ? "omitted" : ""));
+    }
 
     let requestColumnBody;
     if (!turn.recorded_request) {
@@ -1329,115 +2140,118 @@ pre.code-block {
         "No RecordedModelRequest snapshot attached (session_only mode)."
       );
     } else {
-      requestColumnBody = (turn.recorded_request.messages || []).map((m, idx) => {
+      const reqMessages = turn.recorded_request.messages || [];
+      const renderedReq = [];
+      for (let idx = 0; idx < reqMessages.length; idx++) {
+        const m = reqMessages[idx];
         const isInjected = injectedSet.has(idx);
+        const isFolded = foldedSet.has(idx);
         const isDivergence = turn.prefix_changed && turn.prefix_divergence_index === idx;
+        if (state.diffOnly && !isInjected && !isFolded && !isDivergence) continue;
         const tags = [];
-        if (isInjected) tags.push(badge("INJECTED BY MIDDLEWARE / HOOK", "amber"));
-        if (isDivergence) tags.push(badge("FIRST PREFIX DIVERGENCE", "rose"));
-        const cls = [isInjected ? "injected" : "", isDivergence ? "diverged" : ""].filter(Boolean).join(" ");
-        return renderMessageCard(m, idx, tags, cls);
-      });
+        if (isInjected) tags.push(badge("INJECTED", "amber"));
+        if (isFolded) tags.push(badge("FOLDED", "indigo"));
+        if (isDivergence) tags.push(badge("PREFIX DIVERGENCE", "rose"));
+        const cls = [
+          isInjected ? "injected" : "",
+          isFolded ? "folded" : "",
+          isDivergence ? "diverged" : ""
+        ].filter(Boolean).join(" ");
+        renderedReq.push(renderMessageCard(m, idx, tags, cls));
+      }
+      requestColumnBody = renderedReq.length > 0
+        ? renderedReq
+        : el("div", { className: "empty-state" }, "No differing messages in Recorded Model Request.");
     }
 
-    const assistantSection = el("div", { className: "section-box" },
-      el("div", { className: "section-title" },
-        el("span", null, "Assistant Output & Tool Executions"),
-        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;" },
-          turn.finish_reason ? badge("finish=" + turn.finish_reason, "sky") : null,
-          badge("attempts=" + turn.physical_attempts, null),
-          turn.duration_ms !== null && turn.duration_ms !== undefined
-            ? badge(Math.round(turn.duration_ms) + " ms", null)
-            : null
+    const diffSection = el("section", { className: "section-box" },
+      el("div", { className: "section-header" },
+        el("h2", { className: "section-title" }, "Context Projection Diff"),
+        el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;" },
+          badge("omitted: " + turn.omitted_history_count, turn.omitted_history_count > 0 ? "rose" : null),
+          badge("injected: " + turn.injected_messages_count, turn.injected_messages_count > 0 ? "amber" : null),
+          (turn.folded_message_count || 0) > 0 ? badge("folded: " + turn.folded_message_count, "indigo") : null,
+          el("label", { className: "switch-label", style: "padding:3px 9px;font-size:11.5px;" },
+            el("input", {
+              type: "checkbox",
+              checked: state.diffOnly,
+              onchange: function (e) {
+                state.diffOnly = Boolean(e.target.checked);
+                render();
+              }
+            }),
+            "Diffs only"
+          )
         )
       ),
-      turn.assistant_message
-        ? renderMessageCard(turn.assistant_message, "assistant", [], "")
-        : el("div", { className: "banner banner-warn" },
-            "No committed assistant message (request was cancelled, timed out, or failed in flight)."
+      el("div", { className: "diff-columns" },
+        el("div", { className: "col-box" },
+          el("div", { className: "col-header" },
+            el("span", null, "Canonical Session History"),
+            el("span", { style: "color:var(--muted);font-weight:500;" },
+              "v" + turn.canonical_version_before + " · " + canonicalMessages.length + " msgs"
+            )
           ),
-      (turn.tool_executions || []).map(tc => {
-        const tags = [
-          badge("outcome=" + tc.outcome, tc.is_error ? "rose" : "emerald")
-        ];
-        if (tc.duration_ms !== null && tc.duration_ms !== undefined) {
-          tags.push(badge(Math.round(tc.duration_ms) + " ms", null));
-        }
-        if (tc.duplicate_read) {
-          tags.push(badge(tc.post_trim_duplicate_read ? "POST-TRIM RE-READ" : "DUPLICATE READ", "amber"));
-        }
-        if (tc.duplicate_search) tags.push(badge("DUPLICATE SEARCH", "amber"));
-        if (tc.edit_failure_reason) tags.push(badge("EDIT FAIL: " + tc.edit_failure_reason, "rose"));
-        if (tc.timed_out) tags.push(badge("TIMEOUT", "rose"));
-        if (tc.recovered) tags.push(badge("RECOVERED", "amber"));
-        if (tc.verify_accepted === true) tags.push(badge("VERIFY ACCEPTED", "emerald"));
-        if (tc.verify_accepted === false) tags.push(badge("VERIFY REJECTED", "rose"));
-
-        return el("div", { className: "tool-card" },
-          el("div", { className: "msg-meta" },
-            el("strong", { style: "color:var(--text);" }, tc.tool_name + " (" + tc.call_id + ")"),
-            tags
+          canonicalList.length > 0
+            ? canonicalList
+            : el("div", { className: "empty-state" }, "No omitted messages in Canonical History.")
+        ),
+        el("div", { className: "col-box" },
+          el("div", { className: "col-header" },
+            el("span", null, "Recorded Model Request"),
+            el("span", { style: "color:var(--muted);font-weight:500;" },
+              turn.recorded_request ? ((turn.recorded_request.messages || []).length + " msgs") : "unavailable"
+            )
           ),
-          el("div", { style: "font-size:11px;color:var(--muted);font-family:var(--mono);" }, "arguments:"),
-          collapsibleText(JSON.stringify(tc.arguments, null, 2), 360),
-          tc.result_content !== null && tc.result_content !== undefined
-            ? el("div", { style: "margin-top:6px;" },
-                el("div", { style: "font-size:11px;color:var(--muted);font-family:var(--mono);" }, "result:"),
-                collapsibleText(tc.result_content, 480)
-              )
-            : null
-        );
-      })
+          requestColumnBody
+        )
+      )
     );
 
+    const tabs = [
+      ["all", "All Sections"],
+      ["assistant", "Assistant & Tools"],
+      ["diff", "Context Diff"]
+    ];
+
     return el("main", { className: "main-stage" },
-      el("div", { className: "section-box" },
-        el("div", { className: "section-title" },
-          el("span", null,
-            "Turn #" + turn.index +
-            " | run=" + (turn.run_id || "n/a") +
-            " | turn_id=" + (turn.turn_id || "n/a") +
-            " | request_id=" + (turn.request_id || "n/a")
+      el("section", { className: "section-box" },
+        el("div", { className: "section-header" },
+          el("div", null,
+            el("h2", { className: "section-title" },
+              "Turn #" + turn.index,
+              badge("req #" + turn.request_number, null),
+              badge(turn.status, turn.status === "committed" ? "emerald" : "amber")
+            ),
+            el("div", { className: "section-meta-ids" },
+              "run: " + (turn.run_id || "n/a") +
+              " · turn_id: " + (turn.turn_id || "n/a") +
+              " · request_id: " + (turn.request_id || "n/a")
+            )
           ),
-          el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;" },
-            badge("status=" + turn.status, turn.status === "committed" ? "emerald" : "amber"),
-            turn.usage ? badge(
-              "in=" + fmtInt(turn.usage.input_tokens) +
-              " out=" + fmtInt(turn.usage.output_tokens) +
-              " cached=" + fmtInt(turn.usage.cached_input_tokens || 0),
-              "sky"
-            ) : null
+          el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center;" },
+            turn.usage ? badge("in " + fmtInt(turn.usage.input_tokens) + " · out " + fmtInt(turn.usage.output_tokens), "sky") : null,
+            turnCachePct ? badge(turnCachePct, (turn.usage.cached_input_tokens || 0) > 0 ? "emerald" : null) : null,
+            turnDur ? badge(turnDur, null) : null
           )
         ),
-        prefixBanner
-      ),
-      compactionBox,
-      el("div", { className: "section-box" },
-        el("div", { className: "section-title" },
-          el("span", null, "Context Projection Diff (Session Log vs Actual Provider Input)"),
-          el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;" },
-            badge("omitted=" + turn.omitted_history_count, turn.omitted_history_count > 0 ? "rose" : null),
-            badge("injected=" + turn.injected_messages_count, turn.injected_messages_count > 0 ? "amber" : null)
-          )
-        ),
-        el("div", { className: "diff-columns" },
-          el("div", { className: "col-box" },
-            el("div", { className: "col-header" },
-              "Canonical Session History (v" + turn.canonical_version_before +
-              ", " + (turn.canonical_messages || []).length + " msgs)"
-            ),
-            canonicalList
-          ),
-          el("div", { className: "col-box" },
-            el("div", { className: "col-header" },
-              "Recorded Model Request (" +
-              (turn.recorded_request ? (turn.recorded_request.messages || []).length + " msgs" : "unavailable") + ")"
-            ),
-            requestColumnBody
+        prefixBanner,
+        el("div", { className: "tabs-bar", style: "margin-top:12px;" },
+          el("div", { className: "segmented" },
+            tabs.map(pair => el("button", {
+              type: "button",
+              className: state.viewTab === pair[0] ? "active" : "",
+              onclick: function () {
+                state.viewTab = pair[0];
+                render();
+              }
+            }, pair[1]))
           )
         )
       ),
-      assistantSection
+      compactionBox,
+      (state.viewTab === "all" || state.viewTab === "assistant") ? assistantSection : null,
+      (state.viewTab === "all" || state.viewTab === "diff") ? diffSection : null
     );
   }
 
@@ -1445,12 +2259,14 @@ pre.code-block {
     const root = document.getElementById("app");
     root.textContent = "";
     root.appendChild(renderHeader());
-    root.appendChild(renderCards());
     const chart = renderSvgChart();
-    if (chart) root.appendChild(chart);
-    root.appendChild(el("div", { className: "workspace" },
-      renderSidebar(),
-      renderSelectedTurn()
+    root.appendChild(el("div", { className: "page-shell" },
+      renderCards(),
+      chart,
+      el("div", { className: "workspace" },
+        renderSidebar(),
+        renderSelectedTurn()
+      )
     ));
   }
 

@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal, Union, cast, get_args, get_origin, g
 
 from ..domain import JSONObject, JSONValue, ToolDefinition, ToolExecutionContext, ToolOutput, ToolSideEffects
 from ..errors import ToolValidationError
-from .validation import validate_tool_arguments
+from .policy.validation import validate_tool_arguments
 
 ToolFunction = Callable[..., Awaitable[object]]
 

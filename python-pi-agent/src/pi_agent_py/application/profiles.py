@@ -22,10 +22,10 @@ from ..ports import (
     Tool,
     ToolExecutionGate,
 )
-from ..tools.approval import DenyByDefaultApprovalPolicy
-from ..tools.gates import DeclaredSideEffectGate
+from ..tools.policy.approval import DenyByDefaultApprovalPolicy
+from ..tools.policy.gates import DeclaredSideEffectGate
 from ..runtime.middleware import Middleware
-from ..tools.schema import SubsetSchemaValidator
+from ..tools.policy.schema import SubsetSchemaValidator
 from ..domain import SystemPromptSpec
 from ..errors import ConfigurationError
 from .prompts import CODING_PROMPT

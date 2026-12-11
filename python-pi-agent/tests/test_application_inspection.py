@@ -451,6 +451,14 @@ class HtmlRenderingSecurityTests(unittest.TestCase):
         restored_prompt = parsed["turns"][0]["canonical_messages"][0]["content"]
         self.assertEqual(restored_prompt, adversarial_prompt)
 
+        # 6. Inline UI script must not contain raw newlines inside JS double-quoted strings
+        # (regression guard against non-raw Python template strings expanding "\n").
+        scripts = re.findall(r"<script[^>]*>(.*?)</script>", rendered, flags=re.DOTALL)
+        self.assertEqual(len(scripts), 2)
+        ui_script = scripts[1]
+        self.assertNotIn('"\n...', ui_script)
+        self.assertNotIn('join("\n")', ui_script)
+
 
 if __name__ == "__main__":
     unittest.main()

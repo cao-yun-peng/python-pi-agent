@@ -362,7 +362,7 @@ WorkspaceFiles 保留 read_text；WorkspaceMutations/WorkspaceQueries 是可选�
 
 test_architecture.py 解析 domain.py、_metadata.py、execution_domain.py、errors.py、ports.py、lease_clock.py、providers/dispatch.py 和 runtime/ 的全部静态导入，包括 TYPE_CHECKING 与函数内导入。领域层可以有多个文件：domain 保存基础消息/会话契约，execution_domain 保存 Run/检查点/许可契约，后者只依赖 domain 与稳定 errors；基础 domain 不反向引用 execution_domain。ports 可消费这两个领域模块。拆文件不改变日志 schema，Session 与 Run 日志的独立语义见 ADR 0049。
 
-runtime 不消费 application、api、根包聚合对象或具体供应商；providers.runtime 作为供应商无关组合层允许被引用。精确例外为：components → context.strategies、tools.approval、tools.gates、tools.schema；compaction_orchestration → context.compaction；session/distributed_execution → providers.dispatch；lease_heartbeat/recovery → lease_clock。派发辅助模块自身仅可依赖 domain/ports，系统时钟模块仅可依赖 domain/ports/errors，防止其间接引入具体后端。其他消费者不能借用这些例外；Redis/PG/具体模型客户端仍不能被运行时直接引用。Store writer、事件辅助与 PluginHost 仍为显式包内协作。规则不追踪动态 importlib 或外部依赖的传递图，不声称消除全部循环依赖或证明无 I/O。
+runtime 不消费 application、api、根包聚合对象或具体供应商；providers.runtime 作为供应商无关组合层允许被引用。精确例外为：components → context.strategies、tools.policy.approval、tools.policy.gates、tools.policy.schema；compaction_orchestration → context.compaction；session/distributed_execution → providers.dispatch；lease_heartbeat/recovery → lease_clock。派发辅助模块自身仅可依赖 domain/ports，系统时钟模块仅可依赖 domain/ports/errors，防止其间接引入具体后端。其他消费者不能借用这些例外；Redis/PG/具体模型客户端仍不能被运行时直接引用。Store writer、事件辅助与 PluginHost 仍为显式包内协作。规则不追踪动态 importlib 或外部依赖的传递图，不声称消除全部循环依赖或证明无 I/O。
 
 契约迁移不创建资源或改变 owned/borrowed、事件、重试、取消与 durable 语义。mypy 显式覆盖 session_spec、components、middleware、providers.runtime；其余 application/运行模块按后续独立基线扩展。见教程 41、test_port_contracts 与现有模型/会话回归。
 

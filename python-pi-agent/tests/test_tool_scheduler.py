@@ -15,7 +15,7 @@ from pi_agent_py.runtime.tool_scheduler import (
 )
 from pi_agent_py.domain import ToolExecutionContext
 from pi_agent_py.testing import FakeProvider
-from pi_agent_py.tools.gates import TrustedToolExecutionGate
+from pi_agent_py.tools.policy.gates import TrustedToolExecutionGate
 from lease_fakes import pump_until
 
 
@@ -424,7 +424,7 @@ class ToolSchedulerTests(unittest.IsolatedAsyncioTestCase):
             entered.append(context.call.id)
             return ToolOutput("ok")
 
-        from pi_agent_py.tools.gates import DeclaredSideEffectGate
+        from pi_agent_py.tools.policy.gates import DeclaredSideEffectGate
         agent = Agent(AgentComponents(provider([ToolCall("a", "denied", {}), ToolCall("b", "allowed", {})]),
             tools=(tool("denied", run), tool("allowed", run)),
             execution_gate=DeclaredSideEffectGate(allowed_side_effects=("read",), allowed_tools=("allowed",)),

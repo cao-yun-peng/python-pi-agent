@@ -24,7 +24,7 @@ from pi_agent_py.api import (
     StaticApprovalPolicy,
     TextDelta,
 )
-from pi_agent_py.application.verification import (
+from pi_agent_py.application.supervision.verification import (
     FreshContextVerifier,
     run_with_fresh_verifier,
 )
