@@ -7,11 +7,13 @@ and lazily loads the cloned official ``sierra-research/tau2-bench`` retail envir
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+import io
 import json
 import math
 from pathlib import Path
@@ -53,7 +55,7 @@ from tau2_retail.common import (  # noqa: E402
     run_with_retry,
 )
 
-OfficialArm = Literal["t0_single", "t1_single_plus_verifier"]
+OfficialArm = Literal["t0_single", "t1_single_plus_verifier", "t_ptc_code_mode"]
 
 _USER_STOP_TOKENS = ("###STOP###", "###TRANSFER###", "###OUT-OF-SCOPE###")
 
@@ -73,6 +75,27 @@ Rules:
 
 _AGENT_SYSTEM_TEMPLATE = """You are a helpful retail customer-support agent.
 Follow the store policy strictly, verify user and order details using your read tools before making changes, obtain explicit user confirmation before impactful write actions, and execute the required write tools before telling the customer an action is complete.
+
+<policy>
+{policy}
+</policy>
+"""
+
+_AGENT_CODE_MODE_SYSTEM_TEMPLATE = """You are a helpful retail customer-support agent operating in Code Mode.
+Follow the store policy strictly, obtain explicit user confirmation before impactful write actions, and execute the required write tools before telling the customer an action is complete.
+
+For ALL read-only lookups, variant filtering, and price calculations, call `ptc_retail_query(code)` with a short Python script.
+Inside `ptc_retail_query`, these read-only helper functions are pre-bound (no imports allowed; `json` is pre-bound; use `print(...)` to return concise results):
+- `find_user_id_by_name_zip(first_name, last_name, zip) -> str`
+- `find_user_id_by_email(email) -> str`
+- `get_user_details(user_id) -> dict`
+- `get_order_details(order_id) -> dict`
+- `get_product_details(product_id) -> dict`
+- `get_item_details(item_id) -> dict`
+- `list_all_product_types() -> dict`
+
+Batch related lookups and filter product variants in ONE `ptc_retail_query` script (e.g., find user + inspect orders + filter matching available `item_id`s + compute price differences), printing only the concise facts you need.
+Use the external write tools ONLY for confirmed mutations.
 
 <policy>
 {policy}
@@ -127,6 +150,7 @@ class OfficialTrialResult:
     cached_input_tokens: int
     conservative_cost: float
     cache_aware_cost: float
+    ptc_calls: int = 0
 
 
 def _load_official_tau2(tau2_repo: Path) -> tuple[Any, Any, Any]:
@@ -162,13 +186,140 @@ def _format_user_scenario(task: Any) -> str:
     return "\n".join(parts)
 
 
-def _wrap_tau2_tools(env: Any, tool_type_enum: Any, *, read_only: bool = False) -> tuple[FunctionTool, ...]:
+_PTC_SAFE_BUILTINS: dict[str, Any] = {
+    "abs": abs,
+    "all": all,
+    "any": any,
+    "bool": bool,
+    "dict": dict,
+    "enumerate": enumerate,
+    "float": float,
+    "int": int,
+    "isinstance": isinstance,
+    "len": len,
+    "list": list,
+    "max": max,
+    "min": min,
+    "range": range,
+    "round": round,
+    "set": set,
+    "sorted": sorted,
+    "str": str,
+    "sum": sum,
+    "tuple": tuple,
+    "zip": zip,
+}
+
+
+def _validate_ptc_ast(code: str) -> None:
+    tree = ast.parse(code, mode="exec")
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            raise ValueError("imports are not allowed inside ptc_retail_query")
+        if isinstance(node, ast.Attribute) and node.attr.startswith("__"):
+            raise ValueError(f"dunder attribute access not allowed: {node.attr}")
+        if isinstance(node, ast.Name) and node.id.startswith("__"):
+            raise ValueError(f"dunder name access not allowed: {node.id}")
+
+
+def _to_plain_data(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def _build_ptc_retail_query_tool(env: Any, tool_type_enum: Any) -> FunctionTool:
+    """Build one read-only PTC sandbox tool replacing all 7 READ tools + calculate."""
+    read_helpers: dict[str, Any] = {}
+    for tool in env.get_tools():
+        if env.tools.tool_type(tool.name) == tool_type_enum.READ:
+            p_names = tuple(tool.openai_schema["function"]["parameters"].get("properties", {}).keys())
+
+            def _make_helper(t_name: str, param_names: tuple[str, ...]):
+                def _helper(*args: Any, **kwargs: Any) -> Any:
+                    if args:
+                        for p_name, val in zip(param_names, args):
+                            kwargs.setdefault(p_name, val)
+                    raw = env.make_tool_call(tool_name=t_name, requestor="assistant", **kwargs)
+                    return _to_plain_data(raw)
+                return _helper
+
+            read_helpers[tool.name] = _make_helper(tool.name, p_names)
+
+    async def _run_ptc(arguments: JSONObject, ctx: ToolExecutionContext) -> ToolOutput:
+        del ctx
+        code = str(arguments.get("code", "")).strip()
+        if not code:
+            return ToolOutput(content="Error: code must be non-empty", is_error=True)
+        try:
+            _validate_ptc_ast(code)
+            buf = io.StringIO()
+            safe_globals: dict[str, Any] = {
+                "__builtins__": dict(_PTC_SAFE_BUILTINS, print=lambda *a, **kw: print(*a, file=buf, **kw)),
+                "json": json,
+                **read_helpers,
+            }
+            exec(compile(code, "<ptc_retail_query>", "exec"), safe_globals, safe_globals)
+            out = buf.getvalue().strip()
+            if not out:
+                out = "(no output; remember to call print(...) with your concise findings)"
+            if len(out) > 6000:
+                out = out[:6000] + "\n...[truncated]"
+            return ToolOutput(content=out, is_error=False)
+        except Exception as err:
+            return ToolOutput(content=f"Error: {type(err).__name__}: {err}", is_error=True)
+
+    return FunctionTool(
+        ToolDefinition(
+            name="ptc_retail_query",
+            description=(
+                "Execute a short read-only Python script with pre-bound retail lookup helpers "
+                "(find_user_id_by_name_zip, find_user_id_by_email, get_user_details, "
+                "get_order_details, get_product_details, get_item_details, list_all_product_types) "
+                "and `json`. Use print(...) to return concise filtered results."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "Short Python snippet using pre-bound read helpers and print(...).",
+                    }
+                },
+                "required": ["code"],
+                "additionalProperties": False,
+            },
+            side_effects="read",
+            requires_approval=False,
+            retry_safe=True,
+            replay_safe=True,
+        ),
+        _run_ptc,
+    )
+
+
+def _wrap_tau2_tools(
+    env: Any,
+    tool_type_enum: Any,
+    *,
+    read_only: bool = False,
+    code_mode: bool = False,
+) -> tuple[FunctionTool, ...]:
     """Wrap official tau2-bench retail tools as pi_agent_py.api FunctionTools."""
     wrapped: list[FunctionTool] = []
+    if code_mode:
+        wrapped.append(_build_ptc_retail_query_tool(env, tool_type_enum))
     for tool in env.get_tools():
         ttype = env.tools.tool_type(tool.name)
         is_write = ttype == tool_type_enum.WRITE
         if read_only and (is_write or tool.name == "transfer_to_human_agents"):
+            continue
+        if code_mode and (ttype == tool_type_enum.READ or tool.name == "calculate"):
             continue
         schema = tool.openai_schema["function"]
         params: JSONObject = schema.get("parameters") or {"type": "object", "properties": {}}
@@ -307,10 +458,12 @@ async def run_official_retail_task(
     policy = env.policy
     expected_db_hash, expects_transfer = _compute_gold_db_hash(get_environment, task)
 
-    agent_tools = _wrap_tau2_tools(env, tool_type_enum, read_only=False)
+    is_code_mode = arm == "t_ptc_code_mode"
+    agent_tools = _wrap_tau2_tools(env, tool_type_enum, read_only=False, code_mode=is_code_mode)
     approval = _RecordingApproval()
     agent_store = InMemorySessionStore()
     agent_sink = InMemoryEventSink()
+    sys_tmpl = _AGENT_CODE_MODE_SYSTEM_TEMPLATE if is_code_mode else _AGENT_SYSTEM_TEMPLATE
     agent_components = AgentComponents(
         provider=agent_provider,
         tools=agent_tools,
@@ -319,7 +472,7 @@ async def run_official_retail_task(
             allowed_side_effects=("read", "write"),
             allowed_tools=tuple(t.definition.name for t in agent_tools),
         ),
-        system_prompt=_AGENT_SYSTEM_TEMPLATE.format(policy=policy),
+        system_prompt=sys_tmpl.format(policy=policy),
         max_model_requests=10,
     )
 
@@ -415,6 +568,11 @@ async def run_official_retail_task(
         and ev.message.tool_name == "transfer_to_human_agents"
         for ev in agent_events
     )
+    ptc_calls = sum(
+        1
+        for ev in agent_events
+        if ev.message is not None and ev.message.role == "tool" and ev.message.tool_name == "ptc_retail_query"
+    )
     transfer_matched = (called_transfer == expects_transfer)
     db_matched = env.get_db_hash() == expected_db_hash
     comm_matched = _check_communicate_info(task, assistant_messages)
@@ -445,6 +603,7 @@ async def run_official_retail_task(
         cached_input_tokens=total_cached,
         conservative_cost=round(total_cons, 6),
         cache_aware_cost=round(total_real, 6),
+        ptc_calls=ptc_calls,
     )
 
 
@@ -472,7 +631,11 @@ def summarize_official_arm(trials: Sequence[OfficialTrialResult]) -> dict[str, A
         "pass_pow_k": round(pass_pow_k, 4),
         "ghost_resolution_rate": round(ghost_count / total, 4),
         "avg_turns": round(sum(t.turns for t in trials) / total, 2),
+        "ptc_calls_total": sum(t.ptc_calls for t in trials),
         "verifier_rejections_total": sum(t.verifier_rejections for t in trials),
+        "total_input_tokens": sum(t.input_tokens for t in trials),
+        "total_cached_tokens": sum(t.cached_input_tokens for t in trials),
+        "total_output_tokens": sum(t.output_tokens for t in trials),
         "total_conservative_cost": round(total_cons, 6),
         "total_cache_aware_cost": round(total_real, 6),
         "cache_aware_cost_per_resolution": (
@@ -532,20 +695,27 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
     progress_log = output_dir / "trials.jsonl"
 
     # Support resume from existing trials.jsonl if --resume is passed
+    arm_mode = getattr(args, "arm_mode", "pair")
     t0_trials: list[OfficialTrialResult] = []
     t1_trials: list[OfficialTrialResult] = []
+    ptc_trials: list[OfficialTrialResult] = []
     done_keys: set[tuple[str, int]] = set()
     if args.resume and progress_log.is_file():
         for line in progress_log.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             row = json.loads(line)
-            r0 = OfficialTrialResult(**row["t0"])
-            r1 = OfficialTrialResult(**row["t1"])
-            t0_trials.append(r0)
-            t1_trials.append(r1)
-            done_keys.add((r0.task_id, r0.trial_index))
-        print(f"[RESUME] Loaded {len(done_keys)} completed pairs from {progress_log}", file=sys.stderr, flush=True)
+            if arm_mode == "code_mode":
+                rp = OfficialTrialResult(**row["ptc"])
+                ptc_trials.append(rp)
+                done_keys.add((rp.task_id, rp.trial_index))
+            else:
+                r0 = OfficialTrialResult(**row["t0"])
+                r1 = OfficialTrialResult(**row["t1"])
+                t0_trials.append(r0)
+                t1_trials.append(r1)
+                done_keys.add((r0.task_id, r0.trial_index))
+        print(f"[RESUME] Loaded {len(done_keys)} completed entries from {progress_log}", file=sys.stderr, flush=True)
     else:
         progress_log.write_text("", encoding="utf-8")
 
@@ -564,6 +734,34 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
             if stop_reason is not None:
                 return
             try:
+                if arm_mode == "code_mode":
+                    rp = await run_with_retry(
+                        lambda: run_official_retail_task(
+                            task=task,
+                            get_environment=get_environment,
+                            tool_type_enum=tool_type_enum,
+                            agent_provider=guarded,
+                            user_provider=guarded,
+                            arm="t_ptc_code_mode",
+                            price=price,
+                            trial_index=k_idx,
+                            max_turns=args.max_turns,
+                        )
+                    )
+                    ptc_trials.append(rp)
+                    completed_pairs += 1
+                    with progress_log.open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps({"ptc": asdict(rp)}, ensure_ascii=False) + "\n")
+                    print(
+                        f"[{completed_pairs}/{total_pairs}] task={task.id} k={k_idx} | "
+                        f"ptc={'PASS' if rp.resolved else 'FAIL'}{'(GHOST)' if rp.ghost_resolution else ''}"
+                        f"(db={int(rp.db_matched)},t={rp.turns},ptc_calls={rp.ptc_calls}) | "
+                        f"cost=¥{float(guarded.conservative_cost):.3f}/real ¥{float(guarded.cache_aware_cost):.3f}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    return
+
                 r0 = await run_with_retry(
                     lambda: run_official_retail_task(
                         task=task,
@@ -621,6 +819,28 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
     finally:
         await built.provider.aclose()
 
+    if arm_mode == "code_mode":
+        sorted_ptc = sorted(ptc_trials, key=lambda t: (int(t.task_id), t.trial_index))
+        summary_ptc = summarize_official_arm(sorted_ptc) if sorted_ptc else {}
+        payload = {
+            "model": f"{loaded.provider_name}/{getattr(loaded.provider_config, 'model', 'unknown')}",
+            "arm_mode": "code_mode",
+            "split": args.split,
+            "k": args.k,
+            "tasks_requested": len(tasks),
+            "trials_completed": len(sorted_ptc),
+            "errors_count": len(errors),
+            "errors": errors,
+            "stop_reason": stop_reason,
+            "total_requests_started": guarded.requests_started,
+            "total_conservative_cny": round(float(guarded.conservative_cost), 6),
+            "total_cache_aware_cny": round(float(guarded.cache_aware_cost), 6),
+            "comparison": {"t_ptc_code_mode": summary_ptc},
+            "ptc_trials": [asdict(t) for t in sorted_ptc],
+        }
+        (output_dir / "results.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return payload
+
     t1_keys = {(t.task_id, t.trial_index) for t in t1_trials}
     paired_t0 = sorted((t for t in t0_trials if (t.task_id, t.trial_index) in t1_keys), key=lambda t: (int(t.task_id), t.trial_index))
     paired_t1 = sorted(t1_trials, key=lambda t: (int(t.task_id), t.trial_index))
@@ -634,6 +854,7 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
     )
     payload = {
         "model": f"{loaded.provider_name}/{getattr(loaded.provider_config, 'model', 'unknown')}",
+        "arm_mode": "pair",
         "split": args.split,
         "k": args.k,
         "tasks_requested": len(tasks),
@@ -660,6 +881,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--env-file", type=Path, default=None)
     parser.add_argument("--output", type=Path, default=Path("../.tmp/evaluation/official-tau2-retail"))
+    parser.add_argument("--arm-mode", choices=("pair", "code_mode"), default="pair")
     parser.add_argument("--split", choices=("all", "train", "test", "base"), default="all")
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--limit", type=int, default=114)
