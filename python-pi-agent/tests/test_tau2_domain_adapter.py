@@ -264,6 +264,30 @@ class Tau2DomainAdapterTests(unittest.IsolatedAsyncioTestCase):
             _ = [e async for e in guarded.stream((), context=ctx)]
         self.assertEqual(guarded.requests_started, 1)
 
+    def test_canonical_db_hash_ignores_free_text_reason_and_refund_order(self):
+        initial = {
+            "orders": {
+                "ORD-1": {"status": "pending", "total": 50.0, "items": []},
+                "ORD-2": {"status": "delivered", "total": 80.0, "items": [{"item_id": "IT-1", "price": 80.0}]},
+            },
+            "refunds": [],
+        }
+        db_a = RetailDatabase(initial)
+        db_a.cancel_pending_order("ORD-1", "wrong color")
+        db_a.request_return_refund("ORD-2", "IT-1", "damaged")
+
+        db_b = RetailDatabase(initial)
+        # Reversed execution order AND paraphrased free-text reasons
+        db_b.request_return_refund("ORD-2", "IT-1", "Customer reported item arrived broken")
+        db_b.cancel_pending_order("ORD-1", "Customer picked the wrong color by mistake")
+
+        self.assertEqual(db_a.db_hash(), db_b.db_hash())
+
+        # Real semantic change (different status) MUST still change hash
+        db_c = RetailDatabase(initial)
+        db_c.cancel_pending_order("ORD-1", "wrong color")
+        self.assertNotEqual(db_a.db_hash(), db_c.db_hash())
+
 
 if __name__ == "__main__":
     unittest.main()

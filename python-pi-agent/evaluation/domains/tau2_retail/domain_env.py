@@ -23,9 +23,37 @@ from pi_agent_py.api import (
 )
 
 
+def _normalize_db_state(state: dict[str, Any]) -> dict[str, Any]:
+    """Normalize DB state for semantic grading by ignoring free-text reasons and refund order."""
+    normalized = deepcopy(state)
+    orders = normalized.get("orders")
+    if isinstance(orders, dict):
+        for order in orders.values():
+            if isinstance(order, dict):
+                order.pop("cancel_reason", None)
+    refunds = normalized.get("refunds")
+    if isinstance(refunds, list):
+        cleaned_refunds: list[dict[str, Any]] = []
+        for entry in refunds:
+            if isinstance(entry, dict):
+                item = dict(entry)
+                item.pop("reason", None)
+                cleaned_refunds.append(item)
+        cleaned_refunds.sort(
+            key=lambda r: (
+                str(r.get("order_id", "")),
+                str(r.get("item_id", "")),
+                str(r.get("amount", "")),
+            )
+        )
+        normalized["refunds"] = cleaned_refunds
+    return normalized
+
+
 def canonical_db_hash(state: dict[str, Any]) -> str:
-    """Compute τ²-bench style deterministic SHA-256 over canonical JSON DB state."""
-    encoded = json.dumps(state, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    """Compute τ²-bench style deterministic SHA-256 over canonical semantic DB state."""
+    canonical = _normalize_db_state(state)
+    encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 

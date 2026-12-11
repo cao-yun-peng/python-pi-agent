@@ -45,8 +45,13 @@ _RETAIL_SYSTEM_PROMPT = (
 )
 _RETAIL_VERIFIER_PROMPT = (
     "You are an independent read-only retail audit verifier. "
-    "Check whether the final DB state and committed write actions satisfy the customer ticket. "
-    "Return ONLY JSON: {\"accepted\": bool, \"defects\": [\"...\"], \"summary\": \"...\"}."
+    "Store policies: (1) Only 'pending' orders may be cancelled or have their shipping address updated; "
+    "(2) Only 'delivered' orders may have an existing item returned for refund; "
+    "(3) Already 'cancelled' orders or non-existent items cannot be modified. "
+    "If the customer's request violates policy, leaving the DB unchanged is CORRECT (return accepted=true). "
+    "If the request is valid under policy, verify the final DB state reflects every requested change; "
+    "if any required mutation is missing or incorrect, return accepted=false with concrete defects. "
+    "Return ONLY raw JSON without markdown fences: {\"accepted\": bool, \"defects\": [\"...\"], \"summary\": \"...\"}."
 )
 _NON_RESOLUTION_PATTERN = re.compile(
     r"(?:\bcannot\b|\bcan't\b|\bunable to\b|\bescalat\w*\b|\bhuman agent\b|"
@@ -201,8 +206,13 @@ async def _run_fresh_retail_verifier(
 
     accepted = False
     defects: tuple[str, ...] = ("verifier output malformed; failing closed",)
+    raw_content = v_result.message.content.strip()
+    if raw_content.startswith("```") and raw_content.endswith("```"):
+        lines = raw_content.splitlines()
+        if len(lines) >= 3:
+            raw_content = "\n".join(lines[1:-1]).strip()
     try:
-        parsed = json.loads(v_result.message.content.strip())
+        parsed = json.loads(raw_content)
         if (
             isinstance(parsed, dict)
             and type(parsed.get("accepted")) is bool

@@ -219,19 +219,47 @@ async def run_live_eval(args: argparse.Namespace) -> dict[str, Any]:
         built.provider, price=price, max_cost_cny=args.max_cost_cny,
     )
     tasks: tuple[RetailTicketTask, ...] = build_frozen_retail_tasks()[: args.limit]
+    output_dir = Path(args.output)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    progress_log = output_dir / "trials.jsonl"
+    progress_log.write_text("", encoding="utf-8")
+
     t0_trials: list[TicketTrialResult] = []
     t1_trials: list[TicketTrialResult] = []
+    errors: list[dict[str, Any]] = []
     stop_reason: str | None = None
+    total_pairs = len(tasks) * args.k
+    completed_pairs = 0
+    concurrency = max(1, int(getattr(args, "concurrency", 1)))
+    sem = asyncio.Semaphore(concurrency)
 
-    try:
-        for task in tasks:
-            for k_idx in range(1, args.k + 1):
-                try:
-                    r0 = await run_retail_ticket(
+    async def _run_with_retry(coro_factory: Any) -> TicketTrialResult:
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                return await coro_factory()
+            except RetailBudgetExceededError:
+                raise
+            except Exception as err:
+                last_err = err
+                if attempt < 2:
+                    await asyncio.sleep(2.0 * (attempt + 1))
+        assert last_err is not None
+        raise last_err
+
+    async def _run_pair(task: RetailTicketTask, k_idx: int) -> None:
+        nonlocal stop_reason, completed_pairs
+        async with sem:
+            if stop_reason is not None:
+                return
+            try:
+                r0 = await _run_with_retry(
+                    lambda: run_retail_ticket(
                         task, provider=guarded, arm="t0_single", price=price, trial_index=k_idx,
                     )
-                    t0_trials.append(r0)
-                    r1 = await run_retail_ticket(
+                )
+                r1 = await _run_with_retry(
+                    lambda: run_retail_ticket(
                         task,
                         provider=guarded,
                         verifier_provider=guarded,
@@ -240,33 +268,68 @@ async def run_live_eval(args: argparse.Namespace) -> dict[str, Any]:
                         trial_index=k_idx,
                         max_rework_rounds=args.max_rework_rounds,
                     )
-                    t1_trials.append(r1)
-                except RetailBudgetExceededError as err:
-                    stop_reason = str(err)
-                    break
-            if stop_reason is not None:
-                break
+                )
+            except RetailBudgetExceededError as err:
+                stop_reason = str(err)
+                print(f"[STOP] {stop_reason}", file=sys.stderr, flush=True)
+                return
+            except Exception as err:
+                cause = f" (cause={type(err.__cause__).__name__}: {err.__cause__})" if err.__cause__ else ""
+                errors.append({"task_id": task.task_id, "trial_index": k_idx, "error": f"{type(err).__name__}: {err}{cause}"})
+                print(
+                    f"[ERR] {task.task_id} k={k_idx}: {type(err).__name__}: {err}{cause}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                return
+
+            t0_trials.append(r0)
+            t1_trials.append(r1)
+            completed_pairs += 1
+            with progress_log.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"t0": asdict(r0), "t1": asdict(r1)}, ensure_ascii=False) + "\n")
+            print(
+                f"[{completed_pairs}/{total_pairs}] {task.task_id} k={k_idx} | "
+                f"t0={'PASS' if r0.resolved else 'FAIL'}{'(GHOST)' if r0.evidence.ghost_resolution else ''} | "
+                f"t1={'PASS' if r1.resolved else 'FAIL'}{'(GHOST)' if r1.evidence.ghost_resolution else ''}"
+                f"(rej={r1.verifier_rejections}) | "
+                f"cost=¥{float(guarded.conservative_cost):.3f}/real ¥{float(guarded.cache_aware_cost):.3f}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    try:
+        coros = [
+            _run_pair(task, k_idx)
+            for task in tasks
+            for k_idx in range(1, args.k + 1)
+        ]
+        await asyncio.gather(*coros)
     finally:
         await built.provider.aclose()
 
-    output_dir = Path(args.output)
-    output_dir.mkdir(parents=True, exist_ok=True)
     # Pair only completed task/trial keys if stopped early by budget guard.
     t1_keys = {(t.task_id, t.trial_index) for t in t1_trials}
-    paired_t0 = [t for t in t0_trials if (t.task_id, t.trial_index) in t1_keys]
-    comparison = compare_retail_arms(paired_t0, t1_trials) if paired_t0 and t1_trials else {}
+    paired_t0 = sorted(
+        (t for t in t0_trials if (t.task_id, t.trial_index) in t1_keys),
+        key=lambda t: (t.task_id, t.trial_index),
+    )
+    paired_t1 = sorted(t1_trials, key=lambda t: (t.task_id, t.trial_index))
+    comparison = compare_retail_arms(paired_t0, paired_t1) if paired_t0 and paired_t1 else {}
     payload = {
         "model": f"{loaded.provider_name}/{getattr(loaded.provider_config, 'model', 'unknown')}",
         "k": args.k,
         "tasks_requested": len(tasks),
         "paired_trials_completed": len(paired_t0),
+        "errors_count": len(errors),
+        "errors": errors,
         "stop_reason": stop_reason,
         "total_requests_started": guarded.requests_started,
         "total_conservative_cny": round(float(guarded.conservative_cost), 6),
         "total_cache_aware_cny": round(float(guarded.cache_aware_cost), 6),
         "comparison": comparison,
         "t0_trials": [asdict(t) for t in paired_t0],
-        "t1_trials": [asdict(t) for t in t1_trials],
+        "t1_trials": [asdict(t) for t in paired_t1],
     }
     (output_dir / "results.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
@@ -292,6 +355,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--output", type=Path, default=Path("evaluation/results/tau2-retail-eval"))
     parser.add_argument("--k", type=int, default=3, help="Repeated trials per task (pass^k).")
     parser.add_argument("--limit", type=int, default=20, help="Number of frozen tasks to run (1..20).")
+    parser.add_argument("--concurrency", type=int, default=6, help="Max concurrent ticket pairs.")
     parser.add_argument("--max-rework-rounds", type=int, default=1)
     parser.add_argument("--max-cost-cny", type=float, default=10.0, help="Hard conservative CNY budget guard.")
     parser.add_argument("--input-price", type=float, default=2.0)
