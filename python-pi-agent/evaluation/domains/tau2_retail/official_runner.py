@@ -45,7 +45,13 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR.parent) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR.parent))
 
-from tau2_retail.run_eval import BudgetGuardedProvider, RetailBudgetExceededError  # noqa: E402
+from tau2_retail.common import (  # noqa: E402
+    BudgetGuardedProvider,
+    RetailBudgetExceededError,
+    compute_pass_pow_k,
+    parse_verifier_verdict,
+    run_with_retry,
+)
 
 OfficialArm = Literal["t0_single", "t1_single_plus_verifier"]
 
@@ -270,27 +276,7 @@ async def _run_official_verifier(
     v_insp = build_trajectory_inspection(v_sid, v_events, observer_events=v_sink.events, price=price)
     v_diag = v_insp.diagnostics
 
-    accepted = False
-    defects: tuple[str, ...] = ("verifier output malformed; failing closed",)
-    raw = v_result.message.content.strip()
-    if raw.startswith("```") and raw.endswith("```"):
-        lines = raw.splitlines()
-        if len(lines) >= 3:
-            raw = "\n".join(lines[1:-1]).strip()
-    try:
-        parsed = json.loads(raw)
-        if (
-            isinstance(parsed, dict)
-            and type(parsed.get("accepted")) is bool
-            and isinstance(parsed.get("defects"), list)
-            and all(isinstance(d, str) for d in parsed["defects"])
-            and isinstance(parsed.get("summary"), str)
-            and bool(parsed["summary"].strip())
-        ):
-            accepted = parsed["accepted"]
-            defects = tuple(parsed["defects"])
-    except ValueError:
-        pass
+    accepted, defects = parse_verifier_verdict(v_result.message.content)
 
     return (
         accepted,
@@ -469,11 +455,9 @@ def summarize_official_arm(trials: Sequence[OfficialTrialResult]) -> dict[str, A
     by_task: dict[str, list[OfficialTrialResult]] = {}
     for t in trials:
         by_task.setdefault(t.task_id, []).append(t)
-    k = min(len(v) for v in by_task.values())
-    pass_pow_k = sum(
-        math.comb(sum(1 for r in group if r.resolved), k) / math.comb(len(group), k)
-        for group in by_task.values()
-    ) / len(by_task)
+    k, pass_pow_k = compute_pass_pow_k(
+        [[r.resolved for r in group] for group in by_task.values()]
+    )
     resolved_count = sum(1 for t in trials if t.resolved)
     db_match_count = sum(1 for t in trials if t.db_matched)
     ghost_count = sum(1 for t in trials if t.ghost_resolution)
@@ -571,20 +555,6 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
     completed_pairs = len(done_keys)
     sem = asyncio.Semaphore(max(1, args.concurrency))
 
-    async def _run_with_retry(coro_factory: Any) -> OfficialTrialResult:
-        last_err: Exception | None = None
-        for attempt in range(3):
-            try:
-                return await coro_factory()
-            except RetailBudgetExceededError:
-                raise
-            except Exception as err:
-                last_err = err
-                if attempt < 2:
-                    await asyncio.sleep(2.0 * (attempt + 1))
-        assert last_err is not None
-        raise last_err
-
     async def _run_pair(task: Any, k_idx: int) -> None:
         nonlocal stop_reason, completed_pairs
         key = (str(task.id), k_idx)
@@ -594,7 +564,7 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
             if stop_reason is not None:
                 return
             try:
-                r0 = await _run_with_retry(
+                r0 = await run_with_retry(
                     lambda: run_official_retail_task(
                         task=task,
                         get_environment=get_environment,
@@ -607,7 +577,7 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
                         max_turns=args.max_turns,
                     )
                 )
-                r1 = await _run_with_retry(
+                r1 = await run_with_retry(
                     lambda: run_official_retail_task(
                         task=task,
                         get_environment=get_environment,

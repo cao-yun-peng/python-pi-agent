@@ -26,6 +26,7 @@ from pi_agent_py.api import (
     StaticApprovalPolicy,
     build_trajectory_inspection,
 )
+from .common import compute_pass_pow_k, parse_verifier_verdict
 from .domain_env import (
     RecordingApprovalPolicy,
     RetailDatabase,
@@ -204,27 +205,7 @@ async def _run_fresh_retail_verifier(
     )
     v_diag = v_insp.diagnostics
 
-    accepted = False
-    defects: tuple[str, ...] = ("verifier output malformed; failing closed",)
-    raw_content = v_result.message.content.strip()
-    if raw_content.startswith("```") and raw_content.endswith("```"):
-        lines = raw_content.splitlines()
-        if len(lines) >= 3:
-            raw_content = "\n".join(lines[1:-1]).strip()
-    try:
-        parsed = json.loads(raw_content)
-        if (
-            isinstance(parsed, dict)
-            and type(parsed.get("accepted")) is bool
-            and isinstance(parsed.get("defects"), list)
-            and all(isinstance(d, str) for d in parsed["defects"])
-            and isinstance(parsed.get("summary"), str)
-            and bool(parsed["summary"].strip())
-        ):
-            accepted = parsed["accepted"]
-            defects = tuple(parsed["defects"])
-    except ValueError:
-        pass
+    accepted, defects = parse_verifier_verdict(v_result.message.content)
 
     return (
         accepted,
@@ -342,17 +323,13 @@ def summarize_arm_trials(trials: Sequence[TicketTrialResult]) -> dict[str, JSONV
     for trial in trials:
         by_task.setdefault(trial.task_id, []).append(trial)
 
-    k = min(len(group) for group in by_task.values())
+    k, pass_pow_k_raw = compute_pass_pow_k(
+        [[t.resolved for t in group] for group in by_task.values()]
+    )
     total_trials = len(trials)
     resolved_trials = sum(1 for t in trials if t.resolved)
     pass_at_1 = round(resolved_trials / total_trials, 4)
-    pass_pow_k = round(
-        sum(
-            math.comb(sum(1 for t in group if t.resolved), k) / math.comb(len(group), k)
-            for group in by_task.values()
-        ) / len(by_task),
-        4,
-    )
+    pass_pow_k = round(pass_pow_k_raw, 4)
     ghost_count = sum(1 for t in trials if t.evidence.ghost_resolution)
     complete_count = sum(1 for t in trials if t.evidence.evidence_chain_complete)
     total_in = sum(t.input_tokens for t in trials)

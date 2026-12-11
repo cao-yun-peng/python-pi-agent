@@ -162,6 +162,7 @@ pi-agent/
 └── python-pi-agent/           # Python 核心底座、60+ 教程、70+ 示例与离线单测
 ```
 
+- 10 分钟速通核心代码地图：[`CODE_MAP.md`](CODE_MAP.md)
 - 完整工程文档与分路线学习指南：[`python-pi-agent/README.md`](python-pi-agent/README.md)
 - 详细架构设计与五个代码入口：[`python-pi-agent/docs/architecture.md`](python-pi-agent/docs/architecture.md)
-- 效率与可靠性演进路线图：[`docs/plan-a-efficiency-harness-roadmap.md`](docs/plan-a-efficiency-harness-roadmap.md)
+- 调研与演进路线图索引：[`docs/README.md`](docs/README.md) · [`docs/plan-a-efficiency-harness-roadmap.md`](docs/plan-a-efficiency-harness-roadmap.md)

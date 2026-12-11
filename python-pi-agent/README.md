@@ -6,8 +6,8 @@
 |---|---|
 | 版本 | `0.8.0`，0.x 期间稳定入口为 `pi_agent_py.api` |
 | 环境 | Python 3.11 / 3.12 / 3.13，Windows 与 Linux |
-| 验证 | 896 个离线测试（79 个集成用例默认跳过）、Ruff、strict mypy；默认不联网、不产生 API 费用 |
-| 材料 | 62 章教程 · 64 个离线示例 · 63 个 ADR |
+| 验证 | 900+ 个离线测试（集成用例默认跳过）、Ruff、strict mypy；默认不联网、不产生 API 费用 |
+| 材料 | 67 章教程 · 71 个离线示例 · 68 个 ADR |
 
 ## 30 秒跑通
 
@@ -81,7 +81,9 @@ live    run_settled
 - **应用接入**：可安装的 `pi-agent-py` 文本 CLI，支持 `check`、交互式 `chat`、单次 `run`、只读离线检视 `inspect`（导出诊断 JSON 与零外联防 XSS 单文件 Time-Travel HTML）、JSONL 会话重开、进程占用锁、流式/工具状态与终端即时审批。
 - **状态**：append-only durable log 作为唯一事实来源，支持 replay、fork、手动与自动 compaction、未决工具调用恢复。
 - **扩展**：事务化 PluginHost、Session 级插件租约、两阶段 Middleware、类型化 `@tool` 装饰器、MCP stdio / HTTP。
-- **观测**：run 级事件订阅、脱敏与隔离 sink、可选 OpenTelemetry、用量账本。
+- **观测**：run 级事件订阅、脱敏与隔离 sink、可选 OpenTelemetry、缓存感知双口径计费、基于 Durable Log 的离线停滞/死循环检测与会话级熔断 Hook。
+- **效率与监督**：缓存经济学动态掩码、状态感知分段压缩、受限只读批量脚本工具（PTC）、独立只读质检 Agent（Fresh-Context Verifier · Default-FAIL）与产物落盘式 Subagent。
+- **跨域评测**：除编码 SWE-bench 消融外，已通过 `pi_agent_py.api` 零内部耦合接入零售售后域（自建 20 题 + 官方 Sierra `tau2-bench` 114 题）。
 - **可选分布式切片**：PostgreSQL 会话/执行存储、Redis 租约与心跳、受监督恢复 Worker（需显式接线，不承诺生产 HA）。
 
 <details>

@@ -41,6 +41,11 @@ _THIS_DIR = Path(__file__).resolve().parent
 if str(_THIS_DIR.parent) not in sys.path:
     sys.path.insert(0, str(_THIS_DIR.parent))
 
+from tau2_retail.common import (  # noqa: E402
+    BudgetGuardedProvider,
+    RetailBudgetExceededError,
+    run_with_retry,
+)
 from tau2_retail.domain_env import RetailTicketTask  # noqa: E402
 from tau2_retail.harness import (  # noqa: E402
     TicketTrialResult,
@@ -48,49 +53,6 @@ from tau2_retail.harness import (  # noqa: E402
     run_retail_ticket,
 )
 from tau2_retail.tasks_20 import build_frozen_retail_tasks  # noqa: E402
-
-
-class RetailBudgetExceededError(AgentLoopLimitError):
-    """Raised before dispatching a model request that would exceed the cost guard."""
-
-
-class BudgetGuardedProvider:
-    """Wraps a ModelProvider with a hard conservative CNY budget ceiling."""
-
-    def __init__(
-        self,
-        provider: ModelProvider,
-        *,
-        price: ModelPrice,
-        max_cost_cny: float,
-    ) -> None:
-        if max_cost_cny <= 0:
-            raise ValueError("max_cost_cny must be positive")
-        self._provider = provider
-        self._price = price
-        self._max_cost = Decimal(str(max_cost_cny))
-        self.conservative_cost = Decimal(0)
-        self.cache_aware_cost = Decimal(0)
-        self.requests_started = 0
-
-    async def stream(
-        self,
-        messages: Sequence[Message],
-        tools: Sequence[ToolDefinition] = (),
-        *,
-        context: ProviderRequestContext,
-    ) -> AsyncIterator[ModelStreamEvent]:
-        if self.conservative_cost >= self._max_cost:
-            raise RetailBudgetExceededError(
-                f"retail evaluation budget guard reached ({float(self.conservative_cost):.4f} >= {float(self._max_cost):.4f} CNY)"
-            )
-        self.requests_started += 1
-        async for event in self._provider.stream(messages, tools, context=context):
-            if isinstance(event, TokenUsage):
-                dual = self._price.estimate_dual(event)
-                self.conservative_cost += dual.conservative
-                self.cache_aware_cost += dual.cache_aware
-            yield event
 
 
 class _ScriptedSelfCheckProvider:
@@ -233,32 +195,18 @@ async def run_live_eval(args: argparse.Namespace) -> dict[str, Any]:
     concurrency = max(1, int(getattr(args, "concurrency", 1)))
     sem = asyncio.Semaphore(concurrency)
 
-    async def _run_with_retry(coro_factory: Any) -> TicketTrialResult:
-        last_err: Exception | None = None
-        for attempt in range(3):
-            try:
-                return await coro_factory()
-            except RetailBudgetExceededError:
-                raise
-            except Exception as err:
-                last_err = err
-                if attempt < 2:
-                    await asyncio.sleep(2.0 * (attempt + 1))
-        assert last_err is not None
-        raise last_err
-
     async def _run_pair(task: RetailTicketTask, k_idx: int) -> None:
         nonlocal stop_reason, completed_pairs
         async with sem:
             if stop_reason is not None:
                 return
             try:
-                r0 = await _run_with_retry(
+                r0 = await run_with_retry(
                     lambda: run_retail_ticket(
                         task, provider=guarded, arm="t0_single", price=price, trial_index=k_idx,
                     )
                 )
-                r1 = await _run_with_retry(
+                r1 = await run_with_retry(
                     lambda: run_retail_ticket(
                         task,
                         provider=guarded,
