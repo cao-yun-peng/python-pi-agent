@@ -2,7 +2,7 @@
 import collections
 import json
 from pathlib import Path
-from pi_agent_py.application.evaluation.cases import read_record, write_record
+from pi_agent_py.application.evaluation.batch import read_record, write_record
 
 HERE=Path(__file__).resolve().parent
 selection=read_record(HERE/'selection.json')
@@ -20,7 +20,7 @@ for selected in selection['selected']:
     row['length_finishes']=sum(r.get('finish_reason')=='length' for r in requests)
     row['physical_errors']=dict(collections.Counter(r['error_type'] for r in requests if 'error_type' in r))
     row['missing_usage_calls']=sum('usage' not in r for r in requests)
-    row['requested_retry_limit']=2
+    row['requested_retry_limit']=policy.get('retry_attempts', 3)
     if row.get('case_path'):
         path=Path(row['case_path'])/'report.json'
         if path.exists():
@@ -36,7 +36,7 @@ for selected in selection['selected']:
             row['self_verification_status']=verification.get('status')
             row['self_verification_attempts']=len(verification.get('attempts',[]))
             row['current_patch_verified']=verification.get('current_patch_verified')
-            session=Path(row['case_path'])/report['latest_segment']/'session.jsonl'
+            session=Path(row['case_path'])/report.get('latest_segment', '.')/'session.jsonl'
             if session.exists():
                 events=[json.loads(line) for line in session.read_text(encoding='utf-8').splitlines()]
                 messages=[event['message'] for event in events if isinstance(event.get('message'),dict)]

@@ -13,13 +13,12 @@ import subprocess
 
 from pi_agent_py.application.configuration import load_app_config
 from pi_agent_py.application.provider_catalog import default_provider_catalog
-from pi_agent_py.application.evaluation.batch import OfficialGrader
-from pi_agent_py.application.evaluation.cases import digest, read_record, write_record
-from pi_agent_py.application.evaluation.d_trial import SETTINGS
+from pi_agent_py.application.evaluation.batch import OfficialGrader, digest, read_record, write_record
+from pi_agent_py.ports import ProviderCandidate
 from pi_agent_py.application.evaluation.docker import DockerTaskEnvironment
-from pi_agent_py.application.evaluation.policy import EvaluationPolicy
+from pi_agent_py.application.evaluation.config import parse_recipe_policy, with_resilience
 from pi_agent_py.application.evaluation.runner import run_task
-from pi_agent_py.application.evaluation.tasks import CodingTask
+from pi_agent_py.application.evaluation import CodingTask
 from pi_agent_py.domain import ModelRequestTarget
 
 
@@ -29,7 +28,8 @@ async def main(args: argparse.Namespace) -> None:
     if len(rows) != 1:
         raise ValueError('select exactly one prepared task')
     task = CodingTask.from_row(rows[0])
-    policy = EvaluationPolicy.parse(read_record(args.policy))
+    policy = read_record(args.policy)
+    budget, retry = parse_recipe_policy(policy)
     catalog = default_provider_catalog()
     loaded = load_app_config(args.config, env_path=args.env, provider_catalog=catalog)
     if loaded.spec.capabilities or loaded.spec.resilience.enabled:
@@ -40,9 +40,9 @@ async def main(args: argparse.Namespace) -> None:
     source = dict(manifest['source'])
     source.update(tasks_sha256=digest(args.tasks), grader_data_sha256=digest(args.grader_data),
         harness_dirty=str(dirty).lower(), provider_config_sha256=digest(args.config),
-        experiment='D-one-case-v1')
+        experiment='D-one-case-v2')
     write_record(args.output / 'experiment.json', {
-        'settings': dict(SETTINGS), 'task': asdict(task), 'policy': policy.record(),
+        'settings': {'group': 'D', 'parent_tool_concurrency': 4, 'max_depth': 1, 'child_max_steps': 4}, 'task': asdict(task), 'policy': policy,
         'source': source, 'code_commit': commit, 'python': platform.python_version(),
         'versions': {name: importlib.metadata.version(name) for name in ('swebench', 'datasets', 'docker', 'httpx')},
     })
@@ -61,10 +61,12 @@ async def main(args: argparse.Namespace) -> None:
         ) if isinstance(getattr(loaded.provider_config, name, None), (str, int, float, bool))}
         target = ModelRequestTarget(loaded.provider_name, loaded.spec.provider.model, settings)
         print('phase=inference group=D concurrency=4 depth=1 model=' + target.model, flush=True)
-        report = await run_task(task, DockerTaskEnvironment(), built.provider, target,
+        provider = with_resilience(ProviderCandidate(
+            built.name, built.provider, supports_tools=built.supports_tools, state_owners=built.state_owners,
+        ), retry)
+        report = await run_task(task, DockerTaskEnvironment(), provider, target,
             args.output / 'inference', source=source, code_commit=commit,
-            max_requests=policy.max_requests, timeout_seconds=policy.timeout_seconds,
-            policy=policy, environment_factory=DockerTaskEnvironment, d_trial=True)
+            budget=budget, environment_factory=DockerTaskEnvironment, d_trial=True)
     finally:
         close = getattr(built.provider, 'aclose', None)
         if close is not None:
@@ -79,7 +81,7 @@ async def main(args: argparse.Namespace) -> None:
         'execution_status': report['status'], 'resolved': verdict.resolved,
         'duration_seconds': report.get('duration_seconds'),
         'rate_limit_wait_seconds': report.get('rate_limit_wait_seconds'),
-        'physical_attempt_counts': report.get('physical_attempt_counts'),
+        'consumed_requests': report['consumed_requests'], 'retry_count': report['retry_count'],
         'reported_usage': report.get('reported_usage'), 'trial_metrics': report.get('trial_metrics'),
         'verification': report.get('verification'),
         'patch_sha256': digest(args.output / 'inference' / 'patch.diff') if (args.output / 'inference' / 'patch.diff').exists() else None,

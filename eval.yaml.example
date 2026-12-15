@@ -1,0 +1,23 @@
+# Unified evaluation configuration (model, budget, context).
+# Retry/backoff settings are reused directly from the referenced agent.yaml `resilience` section.
+
+model:
+  config_path: agent.yaml
+  # env_path: .env
+  # model_name: gpt-4o   # optional override of provider.model in agent.yaml
+
+budget:
+  max_requests: 40
+  timeout_seconds: 1200
+  min_request_interval_seconds: 0
+  verification_timeout_seconds: 60
+  enable_verify: false     # optional red/green dual-container self-verifier (off by default)
+  gold_preflight: false    # optional gold-patch environment check before running model (off by default)
+
+context:
+  preset: g1_cache_friendly
+  # Or customize fields directly:
+  # name: custom
+  # context_mode: observation_masking   # full | token_budget | auto_compaction | observation_masking
+  # feedback_placement: late_only_tail  # late_only_tail | tail_inline
+  # enable_ptc: false

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from pi_agent_py.application.evaluation.tasks import CodingTask
+from pi_agent_py.application.evaluation import CodingTask
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[3]

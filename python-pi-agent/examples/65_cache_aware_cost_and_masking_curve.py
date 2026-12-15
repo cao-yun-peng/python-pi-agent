@@ -23,7 +23,7 @@ import asyncio
 from decimal import Decimal
 import json
 
-from pi_agent_py.application.evaluation.workflow import BudgetFeedback
+from pi_agent_py.application.evaluation.runner import BudgetFeedback
 from pi_agent_py.context.observation_masking import (
     CacheEconomicsPolicy,
     ObservationMaskingContextStrategy,

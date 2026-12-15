@@ -1,21 +1,163 @@
-"""Persistent, unmounted Docker task environment implementing ShellExecutor."""
+"""SWE-bench task model and isolated Docker task environment."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from math import isfinite
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import PurePosixPath
-from typing import Protocol
+from typing import Literal, Protocol, runtime_checkable
 from uuid import uuid4
-from typing import Literal
 
-from ...domain import ShellCollectedOutput, ShellExecRequest, ShellExecSpec, ShellRunResult, ShellSandboxInfo
+from ...domain import (
+    ShellCollectedOutput,
+    ShellExecRequest,
+    ShellExecSpec,
+    ShellRunResult,
+    ShellSandboxInfo,
+)
 from ...errors import SandboxUnavailableError
-from .tasks import CodingTask
-from ._command import COMMAND_SUPERVISOR
-from ._cleanup import join_cleanup
+from ...ports import ShellExecutor
+
+
+async def join_cleanup(task: asyncio.Task[None]) -> None:
+    """Join owned cleanup even if its caller receives repeated cancellation."""
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError()
+
+
+# Executed by the image's python3, outside the untrusted shell's process group.
+COMMAND_SUPERVISOR = r'''
+import json, os, selectors, signal, subprocess, sys, time
+args = json.loads(sys.argv[1])
+deadline = time.monotonic() + args['timeout_seconds']
+environment = dict(os.environ, PI_AGENT_EXECUTION_DEADLINE=str(deadline))
+process = subprocess.Popen(['/bin/bash', '-lc', args['command']],
+    start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+selector = selectors.DefaultSelector()
+buffers = {'stdout': bytearray(), 'stderr': bytearray()}
+truncated = {'stdout': False, 'stderr': False}
+limit = 65536
+for name, stream in (('stdout', process.stdout), ('stderr', process.stderr)):
+    os.set_blocking(stream.fileno(), False)
+    selector.register(stream, selectors.EVENT_READ, name)
+timed_out, cleanup_complete = False, True
+kill_at = None
+drain_until = None
+def stop(sig):
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
+try:
+    while True:
+        now = time.monotonic()
+        if not timed_out and now >= deadline:
+            timed_out = True
+            stop(signal.SIGTERM)
+            kill_at = now + 0.5
+        if kill_at is not None and now >= kill_at:
+            stop(signal.SIGKILL)
+            kill_at = None
+            drain_until = now + 2
+        for key, _ in selector.select(0.05):
+            data = os.read(key.fileobj.fileno(), 65536)
+            if not data:
+                selector.unregister(key.fileobj)
+                key.fileobj.close()
+                continue
+            output = buffers[key.data]
+            output.extend(data)
+            if len(output) > limit:
+                del output[:-limit]
+                truncated[key.data] = True
+        if process.poll() is not None and not selector.get_map():
+            break
+        if drain_until is not None and time.monotonic() >= drain_until:
+            cleanup_complete = False
+            break
+finally:
+    stop(signal.SIGKILL)
+    for key in list(selector.get_map().values()):
+        key.fileobj.close()
+    selector.close()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        cleanup_complete = False
+print(json.dumps({'exit_code': process.returncode, 'timed_out': timed_out,
+    'cleanup_complete': cleanup_complete,
+    'stdout': bytes(buffers['stdout']).decode('utf-8', errors='replace'),
+    'stderr': bytes(buffers['stderr']).decode('utf-8', errors='replace'),
+    'stdout_truncated': truncated['stdout'], 'stderr_truncated': truncated['stderr']}), flush=True)
+'''
+
+
+def default_swebench_image(instance_id: str) -> str:
+    """Derive standard SWE-bench x86_64 Docker image name when dataset omits it."""
+    compat = instance_id.replace("__", "_1776_")
+    return f"docker.io/swebench/sweb.eval.x86_64.{compat}:latest".lower()
+
+
+@dataclass(frozen=True)
+class CodingTask:
+    instance_id: str
+    repo: str
+    base_commit: str
+    problem_statement: str
+    image: str
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+-[0-9]+", self.instance_id):
+            raise ValueError("invalid instance_id")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.repo):
+            raise ValueError("invalid repository")
+        if not re.fullmatch(r"[a-f0-9]{40}", self.base_commit):
+            raise ValueError("base_commit must be a full commit hash")
+        if not self.problem_statement.strip():
+            raise ValueError("problem_statement is required")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./:@-]*", self.image):
+            raise ValueError("invalid Docker image reference")
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, object]) -> CodingTask:
+        """Allowlist task inputs; gold/test patches never enter this value."""
+        required = ("instance_id", "repo", "base_commit", "problem_statement")
+        values = [row.get(name) for name in required]
+        if any(not isinstance(value, str) for value in values):
+            raise ValueError("task fields must be strings")
+        instance_id, repo, base_commit, problem_statement = (str(v) for v in values)
+        raw_image = row.get("image") or row.get("image_name") or row.get("docker_image")
+        image = str(raw_image) if isinstance(raw_image, str) and raw_image else default_swebench_image(instance_id)
+        return cls(instance_id, repo, base_commit, problem_statement, image)
+
+
+class TaskEnvironment(ShellExecutor, Protocol):
+    """Own one task filesystem; shell commands share files, not shell state."""
+
+    async def start(self, task: CodingTask) -> str: ...
+    async def export_patch(self) -> str: ...
+    async def close(self) -> None: ...
+
+
+@runtime_checkable
+class TaskEnvironmentHealth(Protocol):
+    def ensure_available(self) -> None: ...
+
+
+@runtime_checkable
+class PatchRestorableEnvironment(Protocol):
+    async def restore_patch(self, patch: str) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -27,14 +169,20 @@ class CommandResult:
 
 
 class CommandRunner(Protocol):
-    async def __call__(self, argv: tuple[str, ...], timeout: float, *, stdin: bytes | None = None) -> CommandResult: ...
+    async def __call__(
+        self, argv: tuple[str, ...], timeout: float, *, stdin: bytes | None = None
+    ) -> CommandResult: ...
 
 
-async def run_command(argv: tuple[str, ...], timeout: float, *, stdin: bytes | None = None) -> CommandResult:
+async def run_command(
+    argv: tuple[str, ...], timeout: float, *, stdin: bytes | None = None
+) -> CommandResult:
     """Bound memory while draining both streams; kill and reap on interruption."""
     try:
         process = await asyncio.create_subprocess_exec(
-            *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
         )
     except OSError as error:
@@ -61,7 +209,7 @@ async def run_command(argv: tuple[str, ...], timeout: float, *, stdin: bytes | N
                         process.stdin.write(stdin)
                         await process.stdin.drain()
                     except (BrokenPipeError, ConnectionResetError):
-                        pass  # The command's exit code remains the result.
+                        pass
                     finally:
                         process.stdin.close()
                 await process.wait()
@@ -96,15 +244,14 @@ with tempfile.TemporaryDirectory(prefix='pi-eval-history-') as temporary:
 
 
 class DockerTaskEnvironment:
-    """No host mounts, sockets, credentials or network; writable task container.
+    """No host mounts, sockets, credentials or network; writable task container."""
 
-    This is an evaluation environment, NOT the full workspace sandbox contract.
-    Images must exist locally. Supervised command timeout preserves the workspace;
-    supervisor/transport failure and cancellation invalidate the container.
-    """
-
-    def __init__(self, *, runner: CommandRunner = run_command,
-                 history: Literal["base-only", "full"] = "base-only") -> None:
+    def __init__(
+        self,
+        *,
+        runner: CommandRunner = run_command,
+        history: Literal["base-only", "full"] = "base-only",
+    ) -> None:
         if history not in {"base-only", "full"}:
             raise ValueError("unsupported task history policy")
         self.history = history
@@ -128,7 +275,6 @@ class DockerTaskEnvironment:
         image_id = image.stdout.strip()
         if not image_id.startswith("sha256:"):
             raise SandboxUnavailableError("Docker did not return an immutable image identity")
-        # Own the name before creation so failed/cancelled starts are also cleaned.
         self._owned = True
         try:
             await self._checked((
@@ -157,17 +303,17 @@ class DockerTaskEnvironment:
         if ".." in path.parts or "\\" in str(path):
             raise ValueError("workdir must stay inside /testbed")
         if path.is_absolute():
-            if not path.is_relative_to('/testbed'):
+            if not path.is_relative_to("/testbed"):
                 raise ValueError("workdir must stay inside /testbed")
-            path = path.relative_to('/testbed')
+            path = path.relative_to("/testbed")
         timeout = request.timeout_seconds if request.timeout_seconds is not None else 120
         if not isfinite(timeout) or timeout <= 0:
-            raise ValueError('command timeout must be positive and finite')
+            raise ValueError("command timeout must be positive and finite")
         return ShellExecSpec(request.command, str(PurePosixPath("/testbed") / path), min(timeout, 600))
 
     def ensure_available(self) -> None:
         if not self._ready:
-            raise SandboxUnavailableError('task environment is not ready')
+            raise SandboxUnavailableError("task environment is not ready")
 
     async def execute(self, spec: ShellExecSpec) -> ShellRunResult:
         if not self._ready:
@@ -177,31 +323,39 @@ class DockerTaskEnvironment:
             raise ValueError("workdir must stay inside /testbed")
         try:
             result = await self._runner((
-                "docker", "exec", "-w", spec.workdir, self._name, 'python3', '-c', COMMAND_SUPERVISOR,
-                json.dumps({'command': "source /opt/miniconda3/bin/activate && conda activate testbed &&\n" + spec.command,
-                            'timeout_seconds': spec.timeout_seconds}),
+                "docker", "exec", "-w", spec.workdir, self._name, "python3", "-c", COMMAND_SUPERVISOR,
+                json.dumps({
+                    "command": "source /opt/miniconda3/bin/activate && conda activate testbed &&\n" + spec.command,
+                    "timeout_seconds": spec.timeout_seconds,
+                }),
             ), spec.timeout_seconds + 10)
             if result.code or result.truncated:
-                raise SandboxUnavailableError('command supervisor failed or returned truncated output')
+                raise SandboxUnavailableError("command supervisor failed or returned truncated output")
             try:
                 record = json.loads(result.stdout)
-                if (not isinstance(record, dict) or record.get('cleanup_complete') is not True
-                        or type(record.get('exit_code')) is not int
-                        or any(type(record.get(k)) is not bool for k in ('timed_out', 'stdout_truncated', 'stderr_truncated'))
-                        or any(not isinstance(record.get(k), str) for k in ('stdout', 'stderr'))):
-                    raise ValueError('invalid supervisor result')
+                if (
+                    not isinstance(record, dict)
+                    or record.get("cleanup_complete") is not True
+                    or type(record.get("exit_code")) is not int
+                    or any(type(record.get(k)) is not bool for k in ("timed_out", "stdout_truncated", "stderr_truncated"))
+                    or any(not isinstance(record.get(k), str) for k in ("stdout", "stderr"))
+                ):
+                    raise ValueError("invalid supervisor result")
             except (ValueError, TypeError) as error:
-                raise SandboxUnavailableError('command cleanup could not be confirmed') from error
+                raise SandboxUnavailableError("command cleanup could not be confirmed") from error
         except BaseException:
-            # If the supervisor cannot confirm cleanup, destroy only our container.
             await self.close()
             raise
         return ShellRunResult(
-            record['exit_code'] if record['exit_code'] >= 0 else None,
-            {9: 'SIGKILL', 15: 'SIGTERM'}.get(-record['exit_code'], f"SIG{-record['exit_code']}") if record['exit_code'] < 0 else None,
-            record['timed_out'], False, spec.timeout_seconds,
-            ShellCollectedOutput(record['stdout'], record['stdout_truncated']),
-            ShellCollectedOutput(record['stderr'], record['stderr_truncated']),
+            record["exit_code"] if record["exit_code"] >= 0 else None,
+            {9: "SIGKILL", 15: "SIGTERM"}.get(-record["exit_code"], f"SIG{-record['exit_code']}")
+            if record["exit_code"] < 0
+            else None,
+            record["timed_out"],
+            False,
+            spec.timeout_seconds,
+            ShellCollectedOutput(record["stdout"], record["stdout_truncated"]),
+            ShellCollectedOutput(record["stderr"], record["stderr_truncated"]),
             ShellSandboxInfo("workspace-write", enforcement="partial"),
         )
 
@@ -217,14 +371,18 @@ class DockerTaskEnvironment:
         return result.stdout
 
     async def restore_patch(self, patch: str) -> None:
+        """Apply a patch to the base tree (used by optional verify containers)."""
         if not self._ready:
             raise SandboxUnavailableError("task environment is not ready")
         if not patch.strip():
             return
-        result = await self._runner(("docker", "exec", "-i", "-w", "/testbed", self._name,
-                                    "git", "apply", "--binary", "-"), 120, stdin=patch.encode("utf-8"))
+        result = await self._runner(
+            ("docker", "exec", "-i", "-w", "/testbed", self._name, "git", "apply", "--binary", "-"),
+            120,
+            stdin=patch.encode("utf-8"),
+        )
         if result.code:
-            raise SandboxUnavailableError("workspace checkpoint did not apply")
+            raise SandboxUnavailableError("patch did not apply")
 
     async def close(self) -> None:
         self._ready = False

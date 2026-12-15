@@ -20,9 +20,8 @@ import tarfile
 
 import yaml
 
-from pi_agent_py.application.evaluation.ablation import resolve_variant
-from pi_agent_py.application.evaluation.policy import EvaluationPolicy
-from pi_agent_py.application.evaluation.tasks import CodingTask
+from pi_agent_py.application.evaluation import CodingTask, resolve_variant
+from pi_agent_py.application.evaluation.config import parse_recipe_policy
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[3]
@@ -71,7 +70,11 @@ def freeze(args: argparse.Namespace) -> Path:
         raise ValueError('this recipe targets Qianwen with max_tokens=16000')
     if config.get('resilience',{}).get('enabled') or config.get('capabilities'):
         raise ValueError('provider-only configuration required; retries belong to policy.json')
-    policy=EvaluationPolicy.parse(read(args.policy))
+    policy=read(args.policy)
+    budget, retry = parse_recipe_policy(policy)
+    policy = {key: value for key, value in budget.record().items() if key not in ('enable_verify', 'gold_preflight')}
+    policy.update(retry_attempts=retry.max_total_attempts, retry_base_seconds=retry.base_delay_seconds,
+                  retry_max_seconds=retry.max_delay_seconds, retry_elapsed_seconds=retry.max_elapsed_seconds)
     variant=resolve_variant(getattr(args,'variant',None),getattr(args,'variant_file',None))
     commit=subprocess.check_output(['git','rev-parse',args.code_commit],cwd=ROOT,text=True).strip()
     runtime_status=subprocess.check_output(
@@ -109,7 +112,7 @@ def freeze(args: argparse.Namespace) -> Path:
         'git_archive_sha256':hashlib.sha256(archive_bytes).hexdigest(),'files':hashes})
     write(output/'data/tasks.json',{'source':manifest['source'],'tasks':[asdict(tasks[i]) for i in ids]})
     write(output/'data/grader-data.json',[gold[i] for i in ids])
-    write(output/'policy.json',policy.record())
+    write(output/'policy.json',policy)
     shutil.copyfile(args.config,output/'provider.yaml')
     for name in ('run.py','image_transport.py','report.py','diagnose_preflight.py'):
         shutil.copyfile(HERE/name,output/name)

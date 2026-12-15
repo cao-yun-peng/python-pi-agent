@@ -148,7 +148,7 @@ Windows 判分传输补充：已实现 eval.sh/patch.diff 的 UTF-8/LF 写入与
 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
-| 请求启动限流、逻辑请求/物理尝试、固定分母、状态与文件恢复 | EvaluationPolicy、SharedRequestLimiter、run_case、run_batch、OfficialGrader、正式 CLI | fake clock、429、取消、checksum/镜像变更拒绝、预算不重置、OS 锁、失败分母、grade 错误隔离；真实 Docker 限制未来 Git 对象与 stdin 恢复 | 第 46 章 / 示例 48；能验证恢复对话和工作区、不重复工具，并从固定清单报告全部结果 |
+| 每次派发限流、逻辑请求与物理尝试、按题续跑 | BudgetConfig、SharedRequestLimiter、run_task、run_batch、OfficialGrader | test_evaluation.py 覆盖重试、取消、累计用量及判分数据变更 | 第 46 章 / 示例 48，能解释何时跳过、重新执行或拒绝续跑 |
 
 上文“多题汇总待实现”由本切片补齐串行范围；并行、分布式租约、token 硬限额和持续评测平台仍未实现。
 

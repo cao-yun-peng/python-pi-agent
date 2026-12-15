@@ -12,9 +12,8 @@ from pathlib import Path
 import shlex
 
 from pi_agent_py.application.evaluation.docker import DockerTaskEnvironment
-from pi_agent_py.application.evaluation.policy import EvaluationPolicy
 from pi_agent_py.application.evaluation.runner import run_task
-from pi_agent_py.application.evaluation.tasks import CodingTask
+from pi_agent_py.application.evaluation import BudgetConfig, CodingTask
 from pi_agent_py.domain import Finish, ModelRequestTarget, ShellCollectedOutput, ShellExecSpec, ShellRunResult, TextDelta, ToolCall
 from pi_agent_py.testing import FakeProvider
 
@@ -84,8 +83,8 @@ async def main():
     ])
     report = await run_task(task, factory(), provider, ModelRequestTarget('fake', 'scripted'), args.output,
         source={'dataset': 'synthetic-timeout-recovery', 'official_swe_score': 'false'}, code_commit='example',
-        policy=EvaluationPolicy(max_requests=4, timeout_seconds=300, min_request_interval_seconds=0,
-                                verification_timeout_seconds=2), max_requests=4, timeout_seconds=300,
+        budget=BudgetConfig(max_requests=4, timeout_seconds=300, min_request_interval_seconds=0,
+                                verification_timeout_seconds=2, enable_verify=True),
         environment_factory=factory)
     feedback = next(m for m in provider.requests[2] if m.role == 'tool' and m.tool_call_id == 'hang')
     command_feedback = next(m for m in provider.requests[1] if m.role == 'tool')

@@ -248,7 +248,7 @@ workspace 文件端口和 `read` 工具见[第 39 章](tutorials/39-workspace-re
 
 应用入口 `examples/47_swebench_evaluation.py` 提供 demo、固定 revision 的 prepare、单题 run 和官方 grade。先运行 `demo --output ../.tmp/swe-demo-001`（在包目录中）；它只用 FakeProvider，生成请求快照、会话、trace 和补丁，不代表真实任务成功率。真实 Docker/模型接入与 gold baseline 步骤见[第 45 章](tutorials/45-swebench-evaluation.md)。可选 `[eval]` 安装数据下载依赖和固定版本的官方判分器；Windows LF 传输兼容与真实 gold baseline 证据见同章。
 
-正式评测已提供 `run --policy ... --resume`、串行 `batch`、`batch --resume` 和离线 `summarize`。策略示例为仓库顶层 evaluation-policy.json.example；每批次共享限流，复用已有重试，恢复会话与补丁时不增加预算。每题先 gold control 再独立评分，失败和空补丁仍在分母中；任务容器默认只保留 base commit 的 Git 对象。先运行[离线批次示例 48](examples/48_serial_evaluation.py)，再阅读[第 46 章](tutorials/46-serial-evaluation.md)。
+正式评测使用仓库根目录的 `eval.yaml.example` 和应用配置中的 `resilience`。单题 `run` 要求新目录，串行 `batch --resume` 跳过已完成题，未完成题用剩余预算重新执行。可选 `--gold-preflight` 和 `--verify`。先运行[离线批次示例 48](examples/48_serial_evaluation.py)，再阅读[第 46 章](tutorials/46-serial-evaluation.md)。
 
 受控消融用固定变体（`g0`–`g4`）一次只改一个请求投影杠杆，并把变体写入 case/batch identity 以阻止跨臂续跑；自动压缩的摘要请求复用同一录制 Provider 与限流器，按 `purpose="compaction"` 落盘并计入 token 与已用请求。离线 `compare` 只读各臂 `batch.json`/`state.json`，校验题目集合与除变体外的 identity 后输出固定分母 resolved、harness-valid 诊断分母、gained/lost、category 转移与逐题矩阵。见[第 62 章](tutorials/62-controlled-ablation.md)、[ADR 0063](docs/adr/0063-controlled-ablation-and-arm-comparison.md) 与[离线示例 64](examples/64_ablation_compare.py)。
 

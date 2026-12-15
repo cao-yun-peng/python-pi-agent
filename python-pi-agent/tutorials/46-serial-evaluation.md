@@ -4,7 +4,7 @@
 
 单题 D 冒烟入口为 `examples/60_swebench_d_trial.py`：只选择一个 instance，执行 gold control、一次模型尝试和独立官方评分，不调度其他组或重跑。父工具并发上限 4，子只读/depth=1/每子最多 4 次请求，子工具并发上限 1。父子共享整题逻辑请求硬预算、物理请求限流和墙钟；实验结果写入独立目录，不支持 resume。
 
-`run_task(d_trial=True)` 显式接线，默认评测行为不变。子预算反馈不访问父 verifier 或建议 edit/verify；同一 Provider 包装器在实际记录/派发前原子预留共享预算。报告 trial_metrics 包含父子请求和用量、工具次数/结果/耗时、实际并发峰值及未闭合 span。委派等待 span 与叶子工具执行峰值分开，单题不估计端到端 P95。Docker 命令的受监督超时现保留工作区，验证在临时副本执行；无法确认清理或工作区失效时停止派发，详见第 58 章。历史实验仍保留当时的失败语义，不追溯改写。
+`run_task(d_trial=True)` 只给子任务开放 read。父子共享派发计数，`trial_metrics` 记录父子请求数、子会话数和未闭合的工具跨度。工具执行细节见 trace.jsonl。
 
 评测是一个应用：数据选择 → 环境 control → 模型/工具执行 → 独立判分 → 固定分母汇总。复用正式 Runtime；业务层不重新实现 Agent loop。
 
@@ -14,33 +14,29 @@
 .\.venv\Scripts\python.exe python-pi-agent/examples/48_serial_evaluation.py --output .tmp/evaluation/demo-batch-001
 ```
 
-它的 synthetic grader 仅验证编排，不代表真实修复成绩。查看 batch.json、state.json、summary.json，以及 cases/ 下的 case.json、report.json 和 segments/。默认离线测试为 test_evaluation_policy、test_evaluation_batch、test_swebench_evaluation。
+示例用合成判分器验证编排。查看 batch.json、state.json、summary.json 和 cases/ 下的 report.json、requests/ 及 session.jsonl。离线回归见 tests/test_evaluation.py。
 
 ## 配置和执行
 
-仓库根 `evaluation-policy.json.example` 是无秘密策略，包含每题 40 次逻辑请求、1200 秒墙钟预算、全批次物理请求启动间隔 30 秒和每次请求最多 3 次物理尝试。模型输出上限、thinking 和凭据引用仍在 provider YAML。provider YAML 不能另外启用 resilience 或业务 capability，以免策略重复。
+通用 CLI 使用仓库根的 `eval.yaml.example`。预算和上下文在评测 YAML 中指定，重试次数和退避取自模型 YAML 的 `resilience`。开关使用布尔值，带引号的 "false" 会被拒绝。旧版 JSON 策略仍供固定配方和 D 示例使用。
 
 先按第 45 章固定 HF revision、选定 ID，使用 prepare 生成 tasks.json 和 grader-data.json，并显式准备本地镜像。
 
 ```powershell
-python python-pi-agent/examples/47_swebench_evaluation.py batch --tasks PATH/tasks.json --grader-data PATH/grader-data.json --config PROVIDER.yaml --env .env --policy evaluation-policy.json.example --output .tmp/evaluation/batches/dev-001
+python python-pi-agent/examples/47_swebench_evaluation.py batch --tasks PATH/tasks.json --grader-data PATH/grader-data.json --eval-config eval.yaml.example --config PROVIDER.yaml --env .env --gold-preflight --verify --output .tmp/evaluation/batches/dev-001
 ```
 
-每题 gold control 不通过时不调用模型，仍保留在选定题目的分母内。模型使用新任务容器，只能查询 base commit；gold 数据不进入模型。候选补丁在另一容器评分。运行中每完成一个阶段都会更新 state.json 和 summary.json。trace.jsonl 在该段退出时写出，session.jsonl 在运行中逐消息持久化。
+启用 `--gold-preflight` 后，参考补丁未通过时不会调用模型。单题预检证据在输出目录旁的同名 `.gold` 目录中。批次的预检失败题仍在分母中。官方判分前复核任务投影和数据文件摘要，避免同名任务混用。
 
 ## 限流和重试
 
-请求链为 Recording(logical) → ResilientModelRuntime → LimitedProvider(shared limiter) → Recording(physical) → raw Provider。物理尝试共用批次 limiter；重试不占新的逻辑请求预算，但消耗墙钟时间。已有 ResilientModelRuntime 在开始输出后不自动重试，避免把不完整输出混进另一次回答。失败和取消仍保存已完成 usage 的汇总。
+requests/ 保存逻辑请求。每次实际派发都经过共享限流器，包括重试。相同请求 ID 的后续尝试计入 retry_count。供应商没有返回 TokenUsage 时，consumed_requests 仍然计数。
 
-## 续跑恢复两种状态
+## 按题续跑
 
-单题 `run` 与批次 `batch` 均支持原输出目录上的 `--resume`。必须使用完全相同的任务、代码、策略和模型设置。manifest 中的截止时间不变，已准备的逻辑请求继续计数。CLI 重启后的首次 admission 保守等待一个间隔，避免立即撞上上个进程的限流窗口。
+单题 `run` 要求新的输出目录。批次在原命令后追加 `--resume`。任务内容、判分文件摘要、模型供应商、模型名称和变体必须保持一致。代码、来源、预算和依赖版本变化会触发告警。
 
-每段结束时对 session.jsonl 与 patch.diff 计算 SHA-256。恢复前先核对 checksum，在新容器恢复原 base tree 和 patch，再由 SessionStore 还原对话。仅追加继续任务的用户消息，不重新执行之前的工具。
-
-如果缺少 checkpoint、文件被修改或镜像身份改变，将在模型调用前拒绝恢复。运行中取消若仍能导出工作区，会保存 checkpoint；工具取消导致容器失效时不能假装能恢复。硬崩溃的未完成段也拒绝自动重放。
-
-批次 resume 会跳过已经评分的失败题，保留原始尝试；它用于恢复中断，不用于反复尝试直到成功。需要新的实验时选新输出目录。不要在运行期间移动输出或修改代码/配置。OS 锁会拒绝第二个 writer。
+已完成的题目直接跳过，包括失败题。中断题使用新容器和新会话重新执行，工具可能再次运行。首轮证据保留在 cases/，后续尝试写入 attempts/，通过 state.json 中的 case_path 定位最新尝试。累计请求、重试、耗时和已报告的 token 按题汇总。已记录的请求数和耗时从本次预算扣除，耗尽时标记 budget_exhausted。进程被强行终止时，未写入的用量可能无法恢复。
 
 ## 汇总怎样读
 
@@ -60,7 +56,7 @@ run_failed 与 resolved=true 可以并存：请求次数耗尽时导出的补丁
 
 ## 练习与取舍
 
-取消一次 FakeProvider run，再恢复，验证第一次用户消息仍在模型上下文中，工具结果不会被重复执行；修改 patch 验证 checksum 拒绝；删除一条 batch row 验证汇总拒绝丢失分母；让 grader 退出 0 但报告 empty_patch 验证 resolved 仍为 false。
+用 FakeProvider 在模型派发后取消，验证续跑扣除已花费的请求预算。再保持 ID 不变，修改 base_commit，确认续跑和跨模型对比都拒绝混用任务。
 
 对应 Pi/DeepSeek Harness 的会话、Provider 策略与可重放证据接缝，使用单包应用编排。省略多 Agent、并行 worker、分布式锁、模型 judge 与排行榜上传，设计见 ADR 0048。
 

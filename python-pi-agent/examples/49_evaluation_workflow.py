@@ -6,9 +6,8 @@ import json
 from pathlib import Path
 import shlex
 
-from pi_agent_py.application.evaluation.policy import EvaluationPolicy
 from pi_agent_py.application.evaluation.runner import run_task
-from pi_agent_py.application.evaluation.tasks import CodingTask
+from pi_agent_py.application.evaluation import BudgetConfig, CodingTask
 from pi_agent_py.domain import Finish, ModelRequestTarget, ShellCollectedOutput, ShellExecSpec, ShellRunResult, TextDelta, ToolCall
 from pi_agent_py.testing import FakeProvider
 
@@ -60,8 +59,7 @@ async def main():
     report = await run_task(CodingTask('demo__workflow-1', 'demo/project', 'a'*40, 'Synthetic task', 'fixture:offline'),
         ScriptedWorkspace(), provider, ModelRequestTarget('fake', 'scripted'), args.output,
         source={'dataset':'synthetic', 'revision':'v1', 'split':'demo'}, code_commit='example',
-        max_requests=6, timeout_seconds=30,
-        policy=EvaluationPolicy(max_requests=6, timeout_seconds=30, min_request_interval_seconds=0),
+        budget=BudgetConfig(enable_verify=True, max_requests=6, timeout_seconds=30, min_request_interval_seconds=0),
         environment_factory=ScriptedWorkspace)
     print(json.dumps({'synthetic_only':True, 'status':report['status'],
                       'verification':report.get('verification'), 'output':str(args.output)}))

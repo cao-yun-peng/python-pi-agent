@@ -6,8 +6,7 @@ import json
 from pathlib import Path
 
 from pi_agent_py.application.evaluation.batch import GradeResult, run_batch
-from pi_agent_py.application.evaluation.policy import EvaluationPolicy
-from pi_agent_py.application.evaluation.tasks import CodingTask
+from pi_agent_py.application.evaluation import BudgetConfig, CodingTask
 from pi_agent_py.domain import Finish, ModelRequestTarget, ShellExecRequest, ShellExecSpec, ShellRunResult
 from pi_agent_py.testing import FakeProvider
 
@@ -46,7 +45,7 @@ async def main() -> None:
                         "Synthetic exercise", "demo:offline") for number in (1, 2)]
     result = await run_batch(tasks, Workspace, FakeProvider([[Finish()], [Finish()]]),
         ModelRequestTarget("fake", "scripted"), Grader(), args.output,
-        policy=EvaluationPolicy(min_request_interval_seconds=0),
+        budget=BudgetConfig(min_request_interval_seconds=0),
         source={"dataset": "synthetic", "revision": "v1", "split": "demo"},
         code_commit="example", grading_data_sha256="synthetic")
     print(json.dumps({"synthetic_only": True, "selected_instances": result["selected_instances"],

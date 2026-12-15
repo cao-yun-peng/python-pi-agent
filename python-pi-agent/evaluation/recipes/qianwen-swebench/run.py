@@ -21,12 +21,11 @@ import time
 from pi_agent_py.application.configuration import load_app_config
 from pi_agent_py.application.inspection import load_case_trajectory_inspection
 from pi_agent_py.application.provider_catalog import default_provider_catalog
-from pi_agent_py.application.evaluation.ablation import EvaluationVariant
-from pi_agent_py.application.evaluation.batch import OfficialGrader, run_batch
-from pi_agent_py.application.evaluation.cases import digest, read_record, write_record
+from pi_agent_py.application.evaluation import CodingTask, ContextConfig
+from pi_agent_py.application.evaluation.batch import OfficialGrader, digest, read_record, run_batch, write_record
 from pi_agent_py.application.evaluation.docker import DockerTaskEnvironment, run_command
-from pi_agent_py.application.evaluation.policy import EvaluationPolicy
-from pi_agent_py.application.evaluation.tasks import CodingTask
+from pi_agent_py.application.evaluation.config import parse_recipe_policy, with_resilience
+from pi_agent_py.ports import ProviderCandidate
 from pi_agent_py.domain import Finish, Message, ModelRequestTarget, ProviderRequestContext, TextDelta, ThinkingDelta, TokenUsage
 from pi_agent_py.errors import AgentLoopLimitError, ProviderAuthenticationError, SandboxUnavailableError
 from pi_agent_py.observability.usage import ModelPrice
@@ -164,7 +163,7 @@ def paired_source(task_source, selected, snapshot_sha256, tasks_sha256):
 def make_batch_manifest(tasks, target, policy, source, code_commit, grader_sha256, variant, versions):
     identity = {'tasks': [asdict(task) for task in tasks],
         'target': {'provider': target.provider, 'model': target.model, 'parameters': dict(target.parameters)},
-        'policy': policy.record(), 'source': source, 'code_commit': code_commit,
+        'policy': policy, 'source': source, 'code_commit': code_commit,
         'grading_data_sha256': grader_sha256, 'gold_preflight': True,
         'history': 'base-only', 'runtime_versions': versions}
     if variant is not None:
@@ -238,9 +237,10 @@ async def main(resume_preparation=False, retain_images=False):
     imported = Path(sys.modules[ModelRequestTarget.__module__].__file__).resolve()
     imported.relative_to((frozen_root/'python-pi-agent/src').resolve())
     worktree_status = subprocess.check_output(['git','status','--porcelain','--ignore-submodules=all'], text=True).strip()
-    policy = EvaluationPolicy.parse(read_record(HERE / 'policy.json'))
+    policy = read_record(HERE / 'policy.json')
+    budget, retry = parse_recipe_policy(policy)
     variant_record = selected.get('variant')
-    variant = EvaluationVariant.from_record(variant_record) if variant_record is not None else None
+    variant = ContextConfig.from_mapping(variant_record) if variant_record is not None else None
     manifest = read_record(HERE / 'data/tasks.json')
     tasks = [CodingTask.from_row(r) for r in manifest['tasks']]
     catalog = default_provider_catalog()
@@ -262,7 +262,7 @@ async def main(resume_preparation=False, retain_images=False):
         'python_utf8_mode':sys.flags.utf8_mode,
         'unrelated_worktree_status':worktree_status,
         'code_commit': commit, 'initial_image_tags': sorted(initial_tags), 'initial_image_ids': sorted(initial_ids),
-        'target': {'provider': target.provider, 'model': target.model, 'parameters': parameters}, 'policy': policy.record(),
+        'target': {'provider': target.provider, 'model': target.model, 'parameters': parameters}, 'policy': policy,
         'variant': variant.record() if variant is not None else None,
         'versions': {n: importlib.metadata.version(n) for n in ('swebench','datasets','docker','httpx','pi-agent-py')}})
     source = paired_source(manifest['source'], selected, digest(HERE/'frozen-code.json'),
@@ -278,6 +278,9 @@ async def main(resume_preparation=False, retain_images=False):
                       'cached_input_cny_per_million',
                       selected['pricing']['input_cny_per_million'],
                   ))
+    provider = with_resilience(ProviderCandidate(
+        built.name, meter, supports_tools=built.supports_tools, state_owners=built.state_owners,
+    ), retry)
     case_price = ModelPrice(
         Decimal(str(meter.input_price)),
         Decimal(str(meter.output_price)),
@@ -345,8 +348,8 @@ async def main(resume_preparation=False, retain_images=False):
                         if identity != expected:
                             raise SandboxUnavailableError('task image changed after preparation')
                         return identity
-                batch = await run_batch([task],PinnedEnvironment,meter,target,grader,HERE/'cases'/f'{index:02d}',
-                    policy=policy,source=source,code_commit=commit,grading_data_sha256=grader.data_sha256,variant=variant)
+                batch = await run_batch([task],PinnedEnvironment,provider,target,grader,HERE/'cases'/f'{index:02d}',
+                    budget=budget,source=source,code_commit=commit,grading_data_sha256=grader.data_sha256,context_config=variant)
                 detail = batch['rows'][task.instance_id]
                 row.update(detail)
                 case_path = detail.get('case_path')

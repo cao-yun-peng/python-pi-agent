@@ -20,8 +20,8 @@ import json
 import tempfile
 from pathlib import Path
 
-from pi_agent_py.application.evaluation.ablation import EvaluationVariant
-from pi_agent_py.application.evaluation.cases import read_record, write_record
+from pi_agent_py.application.evaluation import ContextConfig, EVALUATION_VARIANTS
+from pi_agent_py.application.evaluation.batch import read_record, write_record
 from pi_agent_py.application.evaluation.cli import main as evaluation_main
 
 IDENTITY: dict[str, object] = {
@@ -59,7 +59,7 @@ def _row(
 
 
 def _write_arm(
-    root: Path, rows: dict[str, dict[str, object]], variant: EvaluationVariant,
+    root: Path, rows: dict[str, dict[str, object]], variant: ContextConfig,
 ) -> Path:
     root.mkdir(parents=True, exist_ok=False)
     identity = dict(IDENTITY)
@@ -87,14 +87,14 @@ def run_demo(root: Path) -> tuple[dict[str, object], Path]:
         "demo__project-3": _row(execution="request_limit", usage=(30, 3)),
         "demo__project-4": _row(execution="environment_failed",
                                  grade="preflight_failed", resolved=False, usage=(0, 0)),
-    }, EvaluationVariant.g0_baseline())
+    }, EVALUATION_VARIANTS["g0_baseline"])
     grouped = _write_arm(arms / "g1", {
         "demo__project-1": _row(resolved=True, verified=True, usage=(12, 2)),
         "demo__project-2": _row(resolved=True, verified=True, usage=(22, 4)),
         "demo__project-3": _row(execution="timeout", usage=(31, 5)),
         "demo__project-4": _row(execution="environment_failed",
                                  grade="preflight_failed", resolved=False, usage=(0, 0)),
-    }, EvaluationVariant.g1_cache_friendly())
+    }, EVALUATION_VARIANTS["g1_cache_friendly"])
     output = root / "comparison.json"
     stdout = io.StringIO()
     with contextlib.redirect_stdout(stdout):

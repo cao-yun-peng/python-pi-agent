@@ -391,7 +391,7 @@ Windows 官方判分通过独立 grading 子进程调用 swebench 5.0.2 main，�
 
 ### 有预算的串行评测（ADR 0048）
 
-application/evaluation/policy.py 定义强类型策略、批次共享的启动间隔与 Provider decorator；物理重试复用 providers/runtime。cases.py 以冻结 case manifest、原始绝对 deadline、逻辑输入快照计数和 session/patch checksum 管理恢复；OS 锁、原子状态发布和镜像身份校验防止混用。batch.py 逐题 gold control → case → 官方 grader，取消传播、错误隔离并保持固定分母；CLI 提供 run --resume、batch --resume 和离线 summarize。Docker 默认以非本地浅克隆只保留原 base commit，移除未来对象和 remote；restore_patch 通过 stdin 恢复，模型网络仍关闭。执行终态、判分状态和解决比例独立存储；已评分的失败题不会因 batch resume 自动重跑。
+application/evaluation/config.py 校验 YAML。runner.py 记录逻辑请求，并在每次实际派发前限流和计数。batch.py 依次执行可选 gold 预检、模型推理和独立判分。只有 batch 支持按题续跑，未完成题使用剩余预算和新会话，保存旧证据并累计用量。已完成题保持原结果。
 
 任务测试依赖的兼容修复在镜像配方层完成，例如 evaluation/images/pydicom-1139-pytest7。准备脚本只替换任务和官方 grader 原始行的 image 字段为同一个不可变本地 ID，并保留 profile 与来源 hash；运行时和评分器沿用既有端口。旧实验不变，新环境使用独立输入和输出，通过 gold 与未修复对照验证。
 
@@ -401,9 +401,9 @@ application/evaluation/policy.py 定义强类型策略、批次共享的启动�
 
 ### 受控消融、公平计费与离线臂对比（ADR 0063）
 
-`application/evaluation/ablation.py` 的 `EvaluationVariant` 只承载请求投影杠杆，经既有 `ContextStrategy`、`ProviderRequestHook`、`CompactionPolicy`/`CompactionStrategy` 组装，不改 domain/ports/runtime。`g0` 保持基线，`g1` 仅把预算反馈移到尾部，`g2` 使用窗口 token 预算，`g3` 自动压缩，`g4` 观测遮蔽；JSON 变体要求完整键集。选择变体时 `variant.record()` 条件写入 case/batch identity，未选择时保持历史 identity 字节；跨变体 `--resume` 因 identity 不同被拒绝。自动压缩的摘要调用复用同一 `RecordingModelProvider`、批次限流器与 `requests/` 快照，以 `purpose="compaction"` 记录，`CompactionBilling` 依据最后一个 `TokenUsage` 补发 `model_usage`，使 token 汇总与续跑已用请求都包含摘要成本。
+`application/evaluation/config.py` 中的 ContextConfig 通过 ContextStrategy、ProviderRequestHook 与压缩策略组装变体。批次记录完整变体并拒绝跨变体续跑。摘要请求复用记录器和限流器，CompactionBilling 汇总返回的 token。
 
-`taxonomy.py` 只读持久字段，按固定优先级输出 category、attribution 与 detail；`harness-valid` 仅排除 harness/external/operator/pending，保留 success/model/policy，作为诊断分母而不替换固定分母。`compare.py` 在 OS 输出锁内读取各臂 `batch.json`/`state.json`，要求题目集合一致且 identity 除 variant 外相同，输出逐臂汇总、baseline 差值、gained/lost、category 转移与逐题矩阵，不重跑模型、不改写臂证据。CLI `compare --arm NAME=PATH` 复用 `write_record` 原子落盘。见 ADR 0063、教程 62、示例 64。
+`compare.py` 从 batch.json 和 state.json 读取结果，核对任务内容和判分数据摘要，允许模型与变体变化并列出差异。以固定题数为主分母，harness-valid 仅供诊断。见示例 64。
 
 ### 文本 CLI 参考应用（ADR 0061）
 
