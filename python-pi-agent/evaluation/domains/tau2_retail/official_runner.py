@@ -55,6 +55,8 @@ from tau2_retail.common import (  # noqa: E402
     run_with_retry,
 )
 
+from tau2_retail.traces import TrialTrace  # noqa: E402
+
 OfficialArm = Literal["t0_single", "t1_single_plus_verifier", "t_ptc_code_mode"]
 
 _USER_STOP_TOKENS = ("###STOP###", "###TRANSFER###", "###OUT-OF-SCOPE###")
@@ -397,11 +399,14 @@ async def _run_official_verifier(
     transcript_lines: Sequence[str],
     price: ModelPrice,
     task_id: str,
+    trace: TrialTrace | None = None,
+    attempt: int = 0,
 ) -> tuple[bool, tuple[str, ...], int, int, int, float, float]:
     """Fresh-context read-only audit verifier over live official tau2 RetailDB."""
     read_tools = _wrap_tau2_tools(env, tool_type_enum, read_only=True)
     v_store = InMemorySessionStore()
-    v_sink = InMemoryEventSink()
+    role = f"verifier-{attempt}"
+    v_sink = trace.sink(role) if trace else InMemoryEventSink()
     v_components = AgentComponents(
         provider=verifier_provider,
         tools=read_tools,
@@ -429,6 +434,10 @@ async def _run_official_verifier(
 
     accepted, defects = parse_verifier_verdict(v_result.message.content)
 
+    if trace:
+        trace.sessions[role] = v_events
+        trace.events.append({"role": role, "phase": trace.phase, "kind": "verifier_verdict",
+                             "accepted": accepted, "defect_count": len(defects)})
     return (
         accepted,
         defects,
@@ -452,6 +461,7 @@ async def run_official_retail_task(
     trial_index: int = 1,
     max_turns: int = 15,
     max_rework_rounds: int = 1,
+    trace: TrialTrace | None = None,
 ) -> OfficialTrialResult:
     """Run one official tau2-bench retail multi-turn task under t0 or t1."""
     env = get_environment()
@@ -462,7 +472,7 @@ async def run_official_retail_task(
     agent_tools = _wrap_tau2_tools(env, tool_type_enum, read_only=False, code_mode=is_code_mode)
     approval = _RecordingApproval()
     agent_store = InMemorySessionStore()
-    agent_sink = InMemoryEventSink()
+    agent_sink = trace.sink("agent") if trace else InMemoryEventSink()
     sys_tmpl = _AGENT_CODE_MODE_SYSTEM_TEMPLATE if is_code_mode else _AGENT_SYSTEM_TEMPLATE
     agent_components = AgentComponents(
         provider=agent_provider,
@@ -477,7 +487,7 @@ async def run_official_retail_task(
     )
 
     user_store = InMemorySessionStore()
-    user_sink = InMemoryEventSink()
+    user_sink = trace.sink("user") if trace else InMemoryEventSink()
     user_components = AgentComponents(
         provider=user_provider,
         tools=(),
@@ -527,7 +537,10 @@ async def run_official_retail_task(
 
         if arm == "t1_single_plus_verifier":
             for attempt in range(max_rework_rounds + 1):
+                if trace:
+                    trace.phase = "verification"
                 accepted, defects, tin, tout, tcac, tcons, treal = await _run_official_verifier(
+                    trace=trace, attempt=attempt,
                     verifier_provider=agent_provider,
                     env=env,
                     tool_type_enum=tool_type_enum,
@@ -552,6 +565,8 @@ async def run_official_retail_task(
                     "using your tools (do NOT ask the customer again; apply confirmed changes now):\n"
                     + "\n".join(f"- {d}" for d in (defects or ("Database state incomplete",)))
                 )
+                if trace:
+                    trace.phase = "rework"
                 a_rework = await agent_runtime.run(agent_sid, rework_prompt)
                 if a_rework.message.content.strip():
                     assistant_messages.append(a_rework.message.content.strip())
@@ -559,6 +574,8 @@ async def run_official_retail_task(
 
     agent_events = await agent_store.read_events(agent_sid)
     user_events = await user_store.read_events(user_sid)
+    if trace:
+        trace.sessions.update(agent=agent_events, user=user_events)
     a_insp = build_trajectory_inspection(agent_sid, agent_events, observer_events=agent_sink.events, price=price)
     u_insp = build_trajectory_inspection(user_sid, user_events, observer_events=user_sink.events, price=price)
 
@@ -577,7 +594,6 @@ async def run_official_retail_task(
     db_matched = env.get_db_hash() == expected_db_hash
     comm_matched = _check_communicate_info(task, assistant_messages)
     resolved = db_matched and comm_matched and transfer_matched
-    # Ghost resolution: customer stopped satisfied (or agent didn't transfer) yet DB didn't match
     claimed_resolved = infer_claimed_resolved(assistant_messages[-1] if assistant_messages else "")
     ghost_resolution = is_ghost_resolution(claimed_resolved=claimed_resolved, db_matched=db_matched)
 
@@ -587,6 +603,10 @@ async def run_official_retail_task(
     total_cons = (a_insp.diagnostics.conservative_cost or 0.0) + (u_insp.diagnostics.conservative_cost or 0.0) + v_cons
     total_real = (a_insp.diagnostics.cache_aware_cost or 0.0) + (u_insp.diagnostics.cache_aware_cost or 0.0) + v_real
 
+    if trace:
+        trace.events.append({"role": "grader", "phase": "grading", "kind": "outcome",
+                             "claimed_resolved": claimed_resolved, "called_transfer": called_transfer,
+                             "expects_transfer": expects_transfer})
     return OfficialTrialResult(
         task_id=str(task.id),
         arm=arm,
@@ -726,6 +746,24 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
     completed_pairs = len(done_keys)
     sem = asyncio.Semaphore(max(1, args.concurrency))
 
+    async def _run_arm(task: Any, index: int, arm: OfficialArm) -> OfficialTrialResult:
+        async def attempt() -> tuple[OfficialTrialResult, TrialTrace | None]:
+            trace = TrialTrace() if getattr(args, "save_traces", False) else None
+            result = await run_official_retail_task(
+                task=task, get_environment=get_environment, tool_type_enum=tool_type_enum,
+                agent_provider=guarded, user_provider=guarded, arm=arm, price=price,
+                trial_index=index, max_turns=args.max_turns,
+                max_rework_rounds=args.max_rework_rounds, trace=trace,
+            )
+            return result, trace
+
+        result, trace = await run_with_retry(attempt)
+        if trace:
+            name = {"t0_single": "t0", "t1_single_plus_verifier": "t1", "t_ptc_code_mode": "ptc"}[arm]
+            trial = output_dir / "traces" / f"task-{int(task.id):03d}" / f"trial-{index:03d}"
+            await trace.export(trial / name, asdict(result), price)
+        return result
+
     async def _run_pair(task: Any, k_idx: int) -> None:
         nonlocal stop_reason, completed_pairs
         key = (str(task.id), k_idx)
@@ -736,19 +774,7 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
                 return
             try:
                 if arm_mode == "code_mode":
-                    rp = await run_with_retry(
-                        lambda: run_official_retail_task(
-                            task=task,
-                            get_environment=get_environment,
-                            tool_type_enum=tool_type_enum,
-                            agent_provider=guarded,
-                            user_provider=guarded,
-                            arm="t_ptc_code_mode",
-                            price=price,
-                            trial_index=k_idx,
-                            max_turns=args.max_turns,
-                        )
-                    )
+                    rp = await _run_arm(task, k_idx, "t_ptc_code_mode")
                     ptc_trials.append(rp)
                     completed_pairs += 1
                     with progress_log.open("a", encoding="utf-8") as fh:
@@ -763,33 +789,8 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     return
 
-                r0 = await run_with_retry(
-                    lambda: run_official_retail_task(
-                        task=task,
-                        get_environment=get_environment,
-                        tool_type_enum=tool_type_enum,
-                        agent_provider=guarded,
-                        user_provider=guarded,
-                        arm="t0_single",
-                        price=price,
-                        trial_index=k_idx,
-                        max_turns=args.max_turns,
-                    )
-                )
-                r1 = await run_with_retry(
-                    lambda: run_official_retail_task(
-                        task=task,
-                        get_environment=get_environment,
-                        tool_type_enum=tool_type_enum,
-                        agent_provider=guarded,
-                        user_provider=guarded,
-                        arm="t1_single_plus_verifier",
-                        price=price,
-                        trial_index=k_idx,
-                        max_turns=args.max_turns,
-                        max_rework_rounds=args.max_rework_rounds,
-                    )
-                )
+                r0 = await _run_arm(task, k_idx, "t0_single")
+                r1 = await _run_arm(task, k_idx, "t1_single_plus_verifier")
             except RetailBudgetExceededError as err:
                 stop_reason = str(err)
                 print(f"[STOP] {stop_reason}", file=sys.stderr, flush=True)
@@ -891,6 +892,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-turns", type=int, default=15)
     parser.add_argument("--max-rework-rounds", type=int, default=1)
     parser.add_argument("--max-cost-cny", type=float, default=50.0)
+    parser.add_argument("--save-traces", action="store_true", help="Export redacted session logs, timeline and HTML per completed arm")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--input-price", type=float, default=2.0)
     parser.add_argument("--cached-input-price", type=float, default=0.04)
