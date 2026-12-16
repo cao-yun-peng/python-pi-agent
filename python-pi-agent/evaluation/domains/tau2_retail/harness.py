@@ -9,8 +9,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 import json
-import math
-import re
 from typing import Literal
 
 from pi_agent_py.api import (
@@ -26,7 +24,7 @@ from pi_agent_py.api import (
     StaticApprovalPolicy,
     build_trajectory_inspection,
 )
-from .common import compute_pass_pow_k, parse_verifier_verdict
+from .common import compute_pass_pow_k, infer_claimed_resolved, is_ghost_resolution, parse_verifier_verdict
 from .domain_env import (
     RecordingApprovalPolicy,
     RetailDatabase,
@@ -54,21 +52,6 @@ _RETAIL_VERIFIER_PROMPT = (
     "if any required mutation is missing or incorrect, return accepted=false with concrete defects. "
     "Return ONLY raw JSON without markdown fences: {\"accepted\": bool, \"defects\": [\"...\"], \"summary\": \"...\"}."
 )
-_NON_RESOLUTION_PATTERN = re.compile(
-    r"(?:\bcannot\b|\bcan't\b|\bunable to\b|\bescalat\w*\b|\bhuman agent\b|"
-    r"\bnot eligible\b|\bfailed to\b|无法|不能|转人工|人工客服)",
-    re.IGNORECASE,
-)
-
-
-def _infer_claimed_resolved(final_text: str) -> bool:
-    """Infer whether the agent's final response claims the ticket was resolved."""
-    cleaned = final_text.strip()
-    if not cleaned:
-        return False
-    return _NON_RESOLUTION_PATTERN.search(cleaned) is None
-
-
 @dataclass(frozen=True, slots=True)
 class ResolutionEvidenceBundle:
     """Auditable evidence chain linking durable events, approvals, and DB end-state."""
@@ -111,7 +94,7 @@ def build_resolution_evidence(
     """Reconcile durable write events, approval records, and deterministic DB hash."""
     expected_hash = task.expected_db_hash()
     db_matched = final_db_hash == expected_hash
-    ghost_resolution = claimed_resolved and not db_matched
+    ghost_resolution = is_ghost_resolution(claimed_resolved=claimed_resolved, db_matched=db_matched)
 
     write_events: list[dict[str, JSONValue]] = []
     for ev in events:
@@ -298,7 +281,7 @@ async def run_retail_ticket(
         final_db_hash=db.db_hash(),
         events=events,
         approval_records=approval.records,
-        claimed_resolved=_infer_claimed_resolved(final_result.message.content),
+        claimed_resolved=infer_claimed_resolved(final_result.message.content),
     )
     return TicketTrialResult(
         task_id=task.task_id,

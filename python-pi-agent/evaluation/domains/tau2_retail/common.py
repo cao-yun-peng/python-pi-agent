@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from decimal import Decimal
 import json
 import math
+import re
 from typing import Any, TypeVar
 
 from pi_agent_py.api import (
@@ -24,6 +25,23 @@ from pi_agent_py.api import (
 )
 
 T = TypeVar("T")
+
+_NON_RESOLUTION_PATTERN = re.compile(
+    r"(?:\bcannot\b|\bcan't\b|\bunable to\b|\bescalat\w*\b|\bhuman agent\b|"
+    r"\bnot eligible\b|\bfailed to\b|无法|不能|转人工|人工客服)",
+    re.IGNORECASE,
+)
+
+
+def infer_claimed_resolved(final_text: str) -> bool:
+    """Infer whether the agent's final response claims the ticket was resolved."""
+    cleaned = final_text.strip()
+    return bool(cleaned) and _NON_RESOLUTION_PATTERN.search(cleaned) is None
+
+
+def is_ghost_resolution(*, claimed_resolved: bool, db_matched: bool) -> bool:
+    """A ghost resolution is a completion claim unsupported by the final DB state."""
+    return claimed_resolved and not db_matched
 
 
 class RetailBudgetExceededError(AgentLoopLimitError):

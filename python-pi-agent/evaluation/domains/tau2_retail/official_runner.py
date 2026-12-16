@@ -15,9 +15,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import io
 import json
-import math
 from pathlib import Path
-import re
 import sys
 import types
 from typing import Any, Literal
@@ -51,6 +49,8 @@ from tau2_retail.common import (  # noqa: E402
     BudgetGuardedProvider,
     RetailBudgetExceededError,
     compute_pass_pow_k,
+    infer_claimed_resolved,
+    is_ghost_resolution,
     parse_verifier_verdict,
     run_with_retry,
 )
@@ -578,7 +578,8 @@ async def run_official_retail_task(
     comm_matched = _check_communicate_info(task, assistant_messages)
     resolved = db_matched and comm_matched and transfer_matched
     # Ghost resolution: customer stopped satisfied (or agent didn't transfer) yet DB didn't match
-    ghost_resolution = (not db_matched) and (not called_transfer)
+    claimed_resolved = infer_claimed_resolved(assistant_messages[-1] if assistant_messages else "")
+    ghost_resolution = is_ghost_resolution(claimed_resolved=claimed_resolved, db_matched=db_matched)
 
     total_in = a_insp.diagnostics.input_tokens + u_insp.diagnostics.input_tokens + v_in
     total_out = a_insp.diagnostics.output_tokens + u_insp.diagnostics.output_tokens + v_out
@@ -666,7 +667,7 @@ def render_official_report(payload: dict[str, Any]) -> str:
         f"| 综合通过率 (`pass@1`) | {t0['pass_at_1']:.1%} | {t1['pass_at_1']:.1%} | {t1['pass_at_1'] - t0['pass_at_1']:+.1%} |",
         f"| 数据库哈希一致率 (`db_match`) | {t0['db_match_rate']:.1%} | {t1['db_match_rate']:.1%} | {t1['db_match_rate'] - t0['db_match_rate']:+.1%} |",
         f"| 连续 {k} 次全对 (`pass^{k}`) | {t0['pass_pow_k']:.1%} | {t1['pass_pow_k']:.1%} | {t1['pass_pow_k'] - t0['pass_pow_k']:+.1%} |",
-        f"| 假解决率 (`ghost_resolution`) | {t0['ghost_resolution_rate']:.1%} | {t1['ghost_resolution_rate']:.1%} | {t1['ghost_resolution_rate'] - t0['ghost_resolution_rate']:+.1%} |",
+        f"| 假完成率 (`ghost_resolution`) | {t0['ghost_resolution_rate']:.1%} | {t1['ghost_resolution_rate']:.1%} | {t1['ghost_resolution_rate'] - t0['ghost_resolution_rate']:+.1%} |",
         f"| 质检拦截返工总次数 | 0 | {t1['verifier_rejections_total']} | — |",
         f"| 每解决一单真实成本（元） | {t0['cache_aware_cost_per_resolution']} | {t1['cache_aware_cost_per_resolution']} | 协调开销 {overhead:+.1f}% |",
         "",

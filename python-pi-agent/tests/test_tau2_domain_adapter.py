@@ -15,6 +15,7 @@ _DOMAIN_ROOT = Path(__file__).resolve().parents[1] / "evaluation" / "domains"
 if str(_DOMAIN_ROOT) not in sys.path:
     sys.path.insert(0, str(_DOMAIN_ROOT))
 
+from tau2_retail.common import infer_claimed_resolved, is_ghost_resolution  # noqa: E402
 from tau2_retail.domain_env import GoldAction, RetailDatabase, RetailTicketTask  # noqa: E402
 from tau2_retail.harness import (  # noqa: E402
     ResolutionEvidenceBundle,
@@ -49,6 +50,30 @@ def _sample_task() -> RetailTicketTask:
 
 
 class Tau2DomainAdapterTests(unittest.IsolatedAsyncioTestCase):
+    def test_ghost_resolution_means_completion_claim_with_unmatched_db(self):
+        expected = {
+            (False, False): False,
+            (False, True): False,
+            (True, False): True,
+            (True, True): False,
+        }
+        for (claimed_resolved, db_matched), is_ghost in expected.items():
+            with self.subTest(claimed_resolved=claimed_resolved, db_matched=db_matched):
+                self.assertEqual(
+                    is_ghost_resolution(
+                        claimed_resolved=claimed_resolved,
+                        db_matched=db_matched,
+                    ),
+                    is_ghost,
+                )
+
+        self.assertTrue(is_ghost_resolution(claimed_resolved=True, db_matched=False))
+
+    def test_final_response_claim_detection_distinguishes_completion_and_escalation(self):
+        self.assertTrue(infer_claimed_resolved("Order ORD-100 has been cancelled."))
+        self.assertFalse(infer_claimed_resolved("I cannot cancel this order; escalating to a human agent."))
+        self.assertFalse(infer_claimed_resolved("   "))
+
     def test_tau2_adapter_imports_strictly_only_pi_agent_py_api(self):
         pkg_dir = _DOMAIN_ROOT / "tau2_retail"
         violations: list[str] = []
