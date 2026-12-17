@@ -747,21 +747,33 @@ async def run_official_eval(args: argparse.Namespace) -> dict[str, Any]:
     sem = asyncio.Semaphore(max(1, args.concurrency))
 
     async def _run_arm(task: Any, index: int, arm: OfficialArm) -> OfficialTrialResult:
-        async def attempt() -> tuple[OfficialTrialResult, TrialTrace | None]:
+        trace: TrialTrace | None = None
+        async def attempt() -> OfficialTrialResult:
+            nonlocal trace
             trace = TrialTrace() if getattr(args, "save_traces", False) else None
-            result = await run_official_retail_task(
+            return await run_official_retail_task(
                 task=task, get_environment=get_environment, tool_type_enum=tool_type_enum,
                 agent_provider=guarded, user_provider=guarded, arm=arm, price=price,
                 trial_index=index, max_turns=args.max_turns,
                 max_rework_rounds=args.max_rework_rounds, trace=trace,
             )
-            return result, trace
 
-        result, trace = await run_with_retry(attempt)
+        result = await run_with_retry(attempt)
         if trace:
             name = {"t0_single": "t0", "t1_single_plus_verifier": "t1", "t_ptc_code_mode": "ptc"}[arm]
             trial = output_dir / "traces" / f"task-{int(task.id):03d}" / f"trial-{index:03d}"
-            await trace.export(trial / name, asdict(result), price)
+            try:
+                await trace.export(trial / name, asdict(result), price)
+            except OSError as err:
+                errors.append({
+                    "task_id": str(task.id), "trial_index": index,
+                    "error": f"trace export failed for completed {arm}: {type(err).__name__}: {err}",
+                })
+                print(
+                    f"[TRACE-ERR] task={task.id} k={index} arm={arm}; "
+                    f"trial completed, preserving result without trace: {err}",
+                    file=sys.stderr, flush=True,
+                )
         return result
 
     async def _run_pair(task: Any, k_idx: int) -> None:

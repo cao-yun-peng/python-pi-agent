@@ -93,3 +93,26 @@ class RetailTraceTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("rework", {e["phase"] for e in timeline["events"]})
             resumed = await self.evaluate(root, "--save-traces", "--resume")
             self.assertEqual(resumed["total_requests_started"], 0)
+
+    async def test_export_failure_preserves_trial_and_resume_does_not_repeat_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_export = runner.TrialTrace.export
+            failed = False
+
+            async def fail_after_export(self, *args, **kwargs):
+                nonlocal failed
+                if not failed:
+                    failed = True
+                    raise OSError("simulated disk error")
+                await real_export(self, *args, **kwargs)
+
+            with patch.object(runner.TrialTrace, "export", fail_after_export):
+                result = await self.evaluate(root, "--save-traces")
+            self.assertEqual(result["paired_trials_completed"], 1)
+            self.assertEqual(result["errors_count"], 1)
+            self.assertEqual(result["total_requests_started"], 9)
+            self.assertEqual(len((root / "trials.jsonl").read_text().splitlines()), 1)
+            resumed = await self.evaluate(root, "--save-traces", "--resume")
+            self.assertEqual(resumed["total_requests_started"], 0)
+            self.assertEqual(resumed["paired_trials_completed"], 1)
