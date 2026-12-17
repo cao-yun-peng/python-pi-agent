@@ -904,7 +904,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-turns", type=int, default=15)
     parser.add_argument("--max-rework-rounds", type=int, default=1)
     parser.add_argument("--max-cost-cny", type=float, default=50.0)
-    parser.add_argument("--save-traces", action="store_true", help="Export redacted session logs, timeline and HTML per completed arm")
+    parser.add_argument("--save-traces", action="store_true", help="Export raw local development traces; may contain PII, prompts, tool data, and provider state")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--input-price", type=float, default=2.0)
     parser.add_argument("--cached-input-price", type=float, default=0.04)

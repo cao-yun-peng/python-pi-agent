@@ -25,7 +25,7 @@
 
 每组正常返回（包括判分失败）后写入 `traces/task-000/trial-001/t0/`、`t1/` 或 Code Mode 的 `ptc/`。先打开 `inspection.html` 查看客服工具调用，再按 `timeline.json` 的 events 顺序检查转接发生在 conversation 还是 rework，结合 verifier_verdict 和末尾的 outcome 判定。质检编号从 0 开始。
 
-`agent.jsonl`、`user.jsonl` 和每轮的 `verifier-N.jsonl` 可由 `load_files_trajectory_inspection` 读取。保留角色、工具名、调用 ID 和错误标志，移除正文、思考、参数值、工具结果正文和供应商状态。这些文件用于诊断，无法恢复原始模型输入。异常退出或取消时当前组可能没有轨迹。
+`agent.jsonl`、`user.jsonl` 和每轮的 `verifier-N.jsonl` 可由 `load_files_trajectory_inspection` 读取。开发模式下，轨迹默认保存完整原始消息、思考内容、工具参数与结果，以及供应商 continuation state，便于复现和定位问题。文件可能含个人信息、提示词、订单数据和凭证状态，请只保存在受控的本地目录，不要提交或分享。异常退出或取消时当前组可能没有轨迹。
 
 ## 快速命令
 

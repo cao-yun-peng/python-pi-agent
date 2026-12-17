@@ -1,7 +1,6 @@
-"""Redacted retail diagnostics, independent of the live session stores."""
+"""Raw local development traces for one retail evaluation attempt."""
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,14 +8,8 @@ from tempfile import TemporaryDirectory
 from pi_agent_py.api import (
     AgentEvent, DurableSessionEvent, InMemoryEventSink, JsonlSessionStore,
     LoadedTrajectoryInspection, ModelPrice, SessionEventContext,
-    build_trajectory_inspection, render_inspection_html,
+    build_trajectory_inspection, render_inspection_html, serialize_agent_event,
 )
-
-_FIELDS = frozenset({
-    "role", "tool_name", "tool_call_id", "is_error", "approved", "request_number",
-    "input_tokens", "cached_input_tokens", "output_tokens", "total_tokens",
-    "duration_ms", "finish_reason", "outcome", "sequence",
-})
 
 
 class _RoleSink(InMemoryEventSink):
@@ -27,40 +20,29 @@ class _RoleSink(InMemoryEventSink):
 
     def emit(self, event: AgentEvent) -> None:
         super().emit(event)
-        if event.kind in {"text_delta", "thinking_delta"}:
-            return
-        env = event.envelope
         self.trace.events.append({
-            "role": self.role, "phase": self.trace.phase, "kind": event.kind,
-            "occurred_at": env.occurred_at, "run_id": env.run_id, "turn_id": env.turn_id,
-            "request_id": env.request_id, "durable_event_id": env.durable_event_id,
-            "duration_ms": env.duration_ms,
-            "payload": {k: v for k, v in event.payload.items()
-                        if k in _FIELDS and isinstance(v, (str, bool, int, float))},
+            "role": self.role,
+            "phase": self.trace.phase,
+            "event": json.loads(serialize_agent_event(event)),
         })
 
 
 async def _write_session(path: Path, events: tuple[DurableSessionEvent, ...]) -> None:
-    """Rebuild only the message log used by retail, never serializing raw messages."""
+    """Persist the exact development messages through the session-store codec."""
     store = JsonlSessionStore(path)
     path.touch()
     for event in events:
         msg = event.message
         if msg is None:
             raise ValueError(f"Unexpected retail event: {event.kind}")
-        safe = replace(
-            msg, content="<redacted>" if msg.content else "", thinking="", provider_state=(),
-            structured_content=None,
-            tool_calls=tuple(replace(call, arguments={}) for call in msg.tool_calls),
-        )
         await store.append(
-            event.session_id, event.sequence - 1, (safe,),
+            event.session_id, event.sequence - 1, (msg,),
             event_context=SessionEventContext(event.run_id, event.turn_id, event.provenance),
         )
 
 
 class TrialTrace:
-    """One attempt only. Publish the completed trial outside the model retry loop."""
+    """Capture raw local diagnostics for one attempt only."""
 
     def __init__(self) -> None:
         self.phase = "conversation"

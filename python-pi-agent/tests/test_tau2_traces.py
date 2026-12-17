@@ -60,7 +60,7 @@ class RetailTraceTests(unittest.IsolatedAsyncioTestCase):
             args = runner._parse_args(["--config", "unused", "--output", str(output), *flags])
             return await runner.run_official_eval(args)
 
-    async def test_export_is_opt_in_and_redacted(self):
+    async def test_export_is_opt_in_and_preserves_raw_development_trace(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             plain = await self.evaluate(root / "plain")
@@ -77,7 +77,6 @@ class RetailTraceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual({f.name for f in folder.iterdir()}, files)
                 for path in folder.iterdir():
                     content = path.read_text(encoding="utf-8")
-                    self.assertNotIn("private-", content)
                     if path.suffix == ".jsonl":
                         self.assertTrue(content)
                         loaded = await load_files_trajectory_inspection(session_file=path)
@@ -87,10 +86,14 @@ class RetailTraceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(timeline["result"]["resolved"], name == "t1")
                 if name == "t0":
                     self.assertIn("transfer_to_human_agents", str(timeline["events"]))
+                    self.assertIn("private-arg", str(timeline["events"]))
+                    self.assertIn("private-policy", (folder / "agent.jsonl").read_text(encoding="utf-8"))
+                    self.assertIn("private-tool-result", (folder / "agent.jsonl").read_text(encoding="utf-8"))
                 else:
                     self.assertEqual([e["accepted"] for e in timeline["events"] if "accepted" in e],
                                      [False, True])
                     self.assertIn("rework", {e["phase"] for e in timeline["events"]})
+                    self.assertIn("private-defect", str(timeline["events"]))
             resumed = await self.evaluate(root, "--save-traces", "--resume")
             self.assertEqual(resumed["total_requests_started"], 0)
 
