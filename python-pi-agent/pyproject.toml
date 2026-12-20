@@ -45,7 +45,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-pi_agent_py = ["py.typed", "storage/postgres/sql/*.sql"]
+pi_agent_py = ["py.typed", "storage/postgres/sql/*.sql", "application/assets/*.html"]
 
 [tool.ruff]
 target-version = "py311"
