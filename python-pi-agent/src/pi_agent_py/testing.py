@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import TypeAlias, Literal, cast
@@ -38,6 +38,7 @@ class WaitUntilCancelled:
 
 
 FakeStep: TypeAlias = ModelStreamEvent | Exception | WaitUntilCancelled
+FakeResponse: TypeAlias = Iterable[FakeStep] | Callable[[tuple[Message, ...]], Iterable[FakeStep]]
 FakeCompactionStep: TypeAlias = str | Exception | WaitUntilCancelled
 
 
@@ -110,8 +111,11 @@ class FakeProvider:
 
     output_modes = frozenset({"json_object", "json_schema"})
 
-    def __init__(self, responses: Iterable[Iterable[FakeStep]]) -> None:
-        self._responses = deque(tuple(response) for response in responses)
+    def __init__(self, responses: Iterable[FakeResponse]) -> None:
+        # Lazy scripts can consume real tool results, e.g. a version returned by read.
+        self._responses: deque[FakeResponse] = deque(
+            response if callable(response) else tuple(response) for response in responses
+        )
         self.requests: list[tuple[Message, ...]] = []
         self.requested_tools: list[tuple[ToolDefinition, ...]] = []
         self.request_contexts: list[ProviderRequestContext] = []
@@ -130,7 +134,9 @@ class FakeProvider:
         if not self._responses:
             raise ProviderError("fake provider has no scripted response left")
 
-        for step in self._responses.popleft():
+        response = self._responses.popleft()
+        steps = response(tuple(messages)) if callable(response) else response
+        for step in steps:
             if isinstance(step, WaitUntilCancelled):
                 self.blocked.set()
                 await asyncio.Event().wait()

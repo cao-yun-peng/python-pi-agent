@@ -1,5 +1,7 @@
 # Learning Path
 
+完成第 69 章后运行[示例 74](../examples/74_git_bug_repair.py)，按[第 70 章](../tutorials/70-real-git-repair.md)对照两次 read 与 edit 的版本，解释第二版为什么能独立应用到基础提交。
+
 学习独立质检后，运行[示例 73](../examples/73_offline_bug_repair.py)，按[第 69 章](../tutorials/69-single-ticket-repair.md)追踪两份补丁。把返工预算改为零，再解释为什么第一次测试通过仍会被拒绝。
 
 从[写前审批](../evaluation/domains/tau2_retail/PREWRITE.zh.md)开始。先在 test_tau2_prewrite_pair 核对分叉指纹、拒绝反馈和再次授权，再从 test_tau2_verifier 追踪模型建议、业务校验和最终判定。用 test_tau2_amounts 修改报价方向，观察为何旧确认无效。

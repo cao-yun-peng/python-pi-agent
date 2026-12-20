@@ -175,12 +175,14 @@ class CommandRunner(Protocol):
 
 
 async def run_command(
-    argv: tuple[str, ...], timeout: float, *, stdin: bytes | None = None
+    argv: tuple[str, ...], timeout: float, *, stdin: bytes | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> CommandResult:
     """Bound memory while draining both streams; kill and reap on interruption."""
     try:
         process = await asyncio.create_subprocess_exec(
             *argv,
+            env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,

@@ -1,5 +1,7 @@
 # Knowledge Map
 
+真实工具与 Git 补丁由 [SessionRepairExecutor](../src/pi_agent_py/application/repair/executor.py) 和 [Git 测试](../tests/test_repair_git.py) 覆盖。完成[第 70 章](../tutorials/70-real-git-repair.md)后，应能说明文件版本、补丁摘要、可应用性和行为正确性分别证明什么。
+
 单工单验收由 [RepairWorkflow](../src/pi_agent_py/application/repair/workflow.py) 和 [离线测试](../tests/test_repair_workflow.py) 覆盖。按[第 69 章](../tutorials/69-single-ticket-repair.md)练习，掌握标准是能解释会话结束、评审通过和终验通过的区别，并用过期补丁证据构造拒绝路径。真实工作区与判分留待后续阶段。
 
 [写前审批与冻结回放](../evaluation/domains/tau2_retail/PREWRITE.zh.md)由 test_tau2_prewrite_pair、test_tau2_verifier、test_tau2_amounts 和 test_tau2_recovery 验证。掌握标准是能解释价格更正、重新授权、协议失败与最终写入的关系，区分单次判定和任务成功率。

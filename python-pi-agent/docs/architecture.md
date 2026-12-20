@@ -1,5 +1,7 @@
 # Architecture
 
+P0.2 将 SessionRepairExecutor.repair 注入原工单流程。临时仓库提供 ReadTool、EditTool 和 PatchSource，模型回复不参与拼接补丁。基线索引检查可应用性，候选摘要决定可交付字节。见 [ADR 0071](adr/0071-disposable-git-repair.md)。
+
 单工单 P0.1 由 application/repair 编排。RepairTicket → 复现 → 修复回调 → 测试 → 独立评审 → 终验。工单事件单独写入 JSONL，回放复用 RunEvent.advance。调用方持有 Builder 会话和检查适配器。见 [ADR 0070](adr/0070-single-ticket-workflow.md)。
 
 [零售 V10 写前审批](../evaluation/domains/tau2_retail/PREWRITE.zh.md)通过 ApprovalPolicy 接入。SharedPrefix 在首次写入前核对两组提案、对话和数据库。正式审批与冻结回放共用 verifier.verify，依次执行结构化请求、业务证据验证和安全检查。只有正式审批持有工具执行上下文，回放只读冻结输入。
