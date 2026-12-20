@@ -220,7 +220,9 @@ class CliEntrypointTests(unittest.TestCase):
                 self.assertTrue(err)
 
     def test_check_reports_masked_configuration_and_skips_runtime(self) -> None:
-        with patch.dict(os.environ, {_TEST_KEY_ENV: _TEST_KEY}, clear=False):
+        # patch.dict clears the native environment on exit. On Windows this can
+        # drop inherited empty values needed by later Git subprocesses.
+        with patch.object(os, "environ", {_TEST_KEY_ENV: _TEST_KEY}):
             with patch(
                 "pi_agent_py.application.builder.AgentRuntimeBuilder.build",
                 side_effect=AssertionError("check must not build a runtime"),
@@ -238,7 +240,7 @@ class CliEntrypointTests(unittest.TestCase):
         self.assertNotIn(_TEST_KEY, err)
 
     def test_check_reports_missing_config_and_missing_key(self) -> None:
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.object(os, "environ", {}):
             code, out, err = _capture(
                 ["check", "--config", str(self.config)]
             )
@@ -258,7 +260,7 @@ class CliEntrypointTests(unittest.TestCase):
     def test_check_reads_an_explicit_env_file_without_implicit_search(self) -> None:
         env_file = self.root / "explicit.env"
         env_file.write_text(f"{_TEST_KEY_ENV}={_TEST_KEY}\n", encoding="utf-8")
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.object(os, "environ", {}):
             code, out, err = _capture(
                 [
                     "check",
@@ -283,7 +285,7 @@ class CliEntrypointTests(unittest.TestCase):
                 "    workspace_root: .\n"
             ),
         )
-        with patch.dict(os.environ, {_TEST_KEY_ENV: _TEST_KEY}, clear=False):
+        with patch.object(os, "environ", {_TEST_KEY_ENV: _TEST_KEY}):
             code, out, err = _capture(
                 ["check", "--config", str(configured)]
             )
@@ -761,7 +763,7 @@ class CliEntrypointTests(unittest.TestCase):
                 "    prefix: configured\n"
             ),
         )
-        with patch.dict(os.environ, {_TEST_KEY_ENV: _TEST_KEY}, clear=False):
+        with patch.object(os, "environ", {_TEST_KEY_ENV: _TEST_KEY}):
             code, out, err = _capture(
                 [
                     "run",

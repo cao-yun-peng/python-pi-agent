@@ -311,7 +311,7 @@ class DevelopmentEntryTests(unittest.TestCase):
         spec.loader.exec_module(cls.module)
 
     def test_environment_is_loopback_scoped_and_does_not_inherit_redis_restart(self):
-        with patch.dict(
+        with patch(
             "os.environ", {"PI_AGENT_REDIS_TEST_RESTART_CONTAINER": "unrelated"}
         ):
             selected = self.module.Environment("pi-agent-test", 55432, 56379)
