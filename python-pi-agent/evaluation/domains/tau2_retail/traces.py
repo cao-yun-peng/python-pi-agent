@@ -1,15 +1,64 @@
 """Raw local development traces for one retail evaluation attempt."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import dataclass
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from pi_agent_py.api import (
     AgentEvent, DurableSessionEvent, InMemoryEventSink, JsonlSessionStore,
-    LoadedTrajectoryInspection, ModelPrice, SessionEventContext,
+    LoadedTrajectoryInspection, ModelPrice, SessionEventContext, ToolCall,
     build_trajectory_inspection, render_inspection_html, serialize_agent_event,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedReview:
+    key: str
+    call: ToolCall
+    dialogue: list[str]
+    policy: str
+    facts: dict[str, Any]
+    fresh_after: int
+    require_price: bool
+    decision: str
+    raw: str
+
+
+def recorded_reviews(root: Path) -> Iterator[RecordedReview]:
+    """Restore approval inputs, including the original per-target confirmation boundaries."""
+    for timeline in sorted((root / "traces").glob("task-*/trial-*/t1/timeline.json")):
+        trace = json.loads(timeline.read_text(encoding="utf-8"))
+        trial = trace["result"]
+        reviews = [e for e in trace["events"] if e.get("kind") == "prewrite_verdict"]
+        waiting: dict[tuple[str, str], int] = {}
+        holds: set[tuple[str, str]] = set()
+        for i, event in enumerate(reviews):
+            path = timeline.with_name(f"verifier-{i}.jsonl")
+            if not path.exists():  # A local rule can reject before a model call.
+                continue
+            _, prompt, raw = [json.loads(line)["message"]["content"]
+                              for line in path.read_text(encoding="utf-8").splitlines()]
+            data = json.loads(prompt)
+            proposal = data["proposal"]
+            args = proposal["arguments"]
+            call = ToolCall(event["call_id"], proposal["tool"], args)
+            target = call.name, str(args.get("order_id") or args.get("user_id"))
+            dialogue = list(data["dialogue"].values())
+            policy = data["policy"]
+            last = max(int(key[1:]) for key in policy)
+            text = "\n".join(policy.get(f"P{n}", "") for n in range(1, last + 1))
+            key = f"{trial['task_id']}.{trial['trial_index']}.{i}"
+            yield RecordedReview(key, call, dialogue, text, data["verified_facts"],
+                                 waiting.get(target, 0), target in holds, event["decision"], raw)
+            # Replayed decisions must never change the next historical input.
+            if event["decision"] == "NEED_CONFIRMATION":
+                waiting[target] = len(dialogue)
+            if "verified amount" in event["reason"]:
+                holds.add(target)
 
 
 class _RoleSink(InMemoryEventSink):

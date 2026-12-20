@@ -1,5 +1,17 @@
 # Learning Path
 
+从[写前审批](../evaluation/domains/tau2_retail/PREWRITE.zh.md)开始。先在 test_tau2_prewrite_pair 核对分叉指纹、拒绝反馈和再次授权，再从 test_tau2_verifier 追踪模型建议、业务校验和最终判定。用 test_tau2_amounts 修改报价方向，观察为何旧确认无效。
+
+用[转人工对照](../evaluation/domains/tau2_retail/README.md#客户答复与转人工修订版)回放 25、26 两题，比较漏报单号、未调用转接工具和正常退货三种结果。再看第 57 题在数据库不变时为何仍要判定解释是否完整。
+
+按[多解判分练习](../evaluation/domains/tau2_retail/README.md#多解判分修订版)检查第 64 题银色相机为何同时满足 `different_db=true` 和 `db_matched=true`。再对照第 52 题的两个脚本裁判结果，解释为何数据库一致仍可能失分。
+
+按[批量修改练习](../evaluation/domains/tau2_retail/README.md#批量商品修改修订版)比较第 36 题的商品总价，再观察余额不足时的数据库哈希。解释为何新旧商品应成对重排。
+
+用[逐题审计](../evaluation/domains/tau2_retail/AUDIT.zh.md)比较第 21 题的礼品卡余额与鞋价，再比较第 105 题两个初态下不提交、只换一件、两件都换的结果。解释哪些判断需要对话证据。
+
+英文零售评测练习见 [retail_en_114 快速命令](../evaluation/domains/tau2_retail/README.md#快速命令)。先离线回放 114 题，再预览第 24 题的提示词（`--start 24 --limit 1`）。用 `test_tau2_protocol` 对照模拟用户和客服的第一次请求，解释为什么否定句中出现了正确数字仍可能判错。最后运行 `test_tau2_traces`，验证修改 k 后无法混用已有试验。
+
 离线轨迹诊断练习：阅读[第 61 章](../tutorials/61-trajectory-inspection.md)并运行[示例 63](../examples/63_trajectory_inspector.py)生成单文件 `inspect.html` 与 `diagnostics.json`。把动态提醒中间件从 `messages[1]` 移到请求末尾，对比 `prefix_divergence_index` 与 `prefix_preserved_ratio`；再比较编辑文件后的重读与 Compaction 后的未修改文件重读为何一个不计冗余、一个计入 `post_trim_duplicate_read_count`。对应 [ADR 0062](adr/0062-offline-trajectory-inspection.md)。
 
 CLI 修复练习：完成第 60 章后，用已有 durable follow-up 重开会话，验证恢复期间只能读取审批输入，取消结束后才能读取新 prompt；分别在普通 append 与恢复 record_control 注入存储失败。再用带工具前说明的两轮模型输出验证最终答案仅显示一次，并比较短摘要与完整审批参数的授权意义。
@@ -281,3 +293,5 @@ Windows 练习：比较 CRLF 失败日志与 LF 修复后的 gold baseline，解
 ## 受控消融与离线臂对比
 
 阅读[第 62 章](../tutorials/62-controlled-ablation.md)，先运行示例 64。它只用合成臂证据演示 `compare`：确认固定分母 resolved、harness-valid 诊断分母、gained/lost 与 category 转移都来自已保存的 `batch.json`/`state.json`，且文件时间戳不变。然后对照教程中的 g0–g4 表，说明 g0→g1 只隔离反馈位置、g2–g4→g1 各隔离一种上下文机制；解释变体为何条件写入 identity、跨臂续跑为何必须拒绝。用 test_evaluation_ablation 检查摘要请求以 `purpose="compaction"` 落盘并计入 token，用 test_evaluation_compare 检查题目集合/identity 不一致与篡改状态会被拒绝。最后说明单用户轮次下 g2/g3 可能未触发，不能据此宣称“无收益”。
+
+运行 [示例 72](../examples/72_native_output.py)，按[第 68 章](../tutorials/68-native-structured-output.md)验证请求模式、取消和回放。

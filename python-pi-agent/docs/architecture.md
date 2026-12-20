@@ -1,5 +1,17 @@
 # Architecture
 
+[零售 V10 写前审批](../evaluation/domains/tau2_retail/PREWRITE.zh.md)通过 ApprovalPolicy 接入。SharedPrefix 在首次写入前核对两组提案、对话和数据库。正式审批与冻结回放共用 verifier.verify，依次执行结构化请求、业务证据验证和安全检查。只有正式审批持有工具执行上下文，回放只读冻结输入。
+
+英文零售 v4 通过 `resolution.py` 修订 12 题的计分副本。语义裁判只在这 12 题读取客户实际收到的对话。转人工及物流检查独立核验工具结果与客服答复，失败原因进入试验记录和评分事件。
+
+英文零售 v3 由 `references.py` 在预检时生成可接受的参考动作。`Gold.matches` 对比每个允许终态的完整数据库哈希，语义裁判读取修订后的断言。参考任务与客服、模拟用户的提示词分开。
+
+`retail_en_114_fixed_v2` 在 `environment_for` 创建的独立实例上安装批量修改逻辑。参考回放和各实验分组使用相同工具，原始工具清单及排列保持一致，运行时核心无需感知零售规则。
+
+英文零售的[数据集选择](../evaluation/domains/tau2_retail/README.md#任务质量审计与第-105-题修订版)在评测适配器创建独立环境时生效。参考回放、T0、T1 和代码模式共用同一初态规则。清单记录选择与覆盖值，默认保留原版。
+
+英文零售实验 [retail_en_114](../evaluation/domains/tau2_retail/README.md) 通过公开 API 组装模拟用户、客服、只读质检器与语义裁判。运行前在独立数据库回放参考动作，按任务冻结提示词并核对清单。客服和用户从同一开场白开始，质检只影响 T1，语义裁判仅看到对话及对话中的工具消息。预算按本次启动共享，任务和分组之间不共享可变数据库。
+
 循环共享的包内协作类型集中在 `runtime/loop_contracts.py`，由 loop、control、Session 与分布式恢复编排共同消费。控制器不再为 steering 类型导入循环实现；该模块不执行 I/O，也不属于稳定 API。单次工具调用的策略与执行集中在 `runtime/tool_execution.py`，循环保留批次调度和唯一的历史提交入口。两者的事件薄包装共用 `observability/_session_events.py::_emit_agent_event` 组装 Agent envelope，身份由各自调用方显式提供；观察隔离仍由已有 sink 边界负责。详见[小规模重构方案](design/agent-core-small-refactor.md)。
 
 本文描述**当前**结构：分层、一次 run 的路径、模块职责与关键不变量。每项设计的取舍、备选方案与验证方式见 [docs/adr/](adr/)；历次变更见 [CHANGELOG](../CHANGELOG.md)。文末「决策摘要」按主题记录历史决策，不属于当前架构说明。
@@ -414,3 +426,5 @@ application/evaluation/config.py 校验 YAML。runner.py 记录逻辑请求，�
 ### 离线轨迹对齐与 Time-Travel 检视器（ADR 0062）
 
 `observability/inspection.py` 在无 I/O 边界把 `DurableSessionEvent`、`RecordedModelRequest` 与严格反序列化的 `AgentEvent`（`deserialize_agent_event`）按 `(run_id, turn_id, request_number)` 对齐为冻结的 `TrajectoryInspection`：分离 `purpose="compaction"` 请求、合并同一 `request_id` 的重试尝试、将中途取消/超时未提交 assistant 的请求显式归位为 `uncommitted_request`。通过有序子序列比对规范历史与请求快照，输出 `prefix_change_reason`、`prefix_divergence_index`、`prefix_preserved_ratio`、排除合法修改后核验的 `duplicate_read_count`/`post_trim_duplicate_read_count`、`edit` 失败分类与尾轮收敛指标，并支持先计算诊断指标再按 `EventRedactionPolicy` 脱敏载荷。`application/inspection.py` 只读适配显式文件、CLI 会话（不受 `.lock` 阻塞）、单段与多段 `segments/segment-*` 评测目录，渲染内嵌严格 `default-src 'none'` CSP、转义 `<`/`>`/`&`/`U+2028`/`U+2029` 且纯 `textContent` 构建 DOM 的单文件 HTML。`pi-agent-py inspect` 仅经 `pi_agent_py.api` 调用上述入口，不构建 Runtime 或访问网络。见 ADR 0062、教程 61、示例 63。
+
+原生结构化输出由 AgentComponents 经 ProviderRequestContext 传到适配器。可选契约随请求记录持久化，业务判断留在调用方。详见 [ADR 0069](adr/0069-native-output.md)。

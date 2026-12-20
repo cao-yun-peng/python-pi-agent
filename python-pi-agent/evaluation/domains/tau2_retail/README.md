@@ -1,52 +1,68 @@
-# tau2_retail · 跨域零售售后评测套件
+# 零售 Agent 评测
 
-本目录验证核心底座 `pi-agent-py` 脱离“写代码”场景后的真实可用性。**目录内所有文件均受 AST 架构测试约束，只能从 `pi_agent_py.api` 导入**，证明核心循环零内部耦合即可接入全新业务域。
+当前主实验使用 **`retail_en_114_fixed_v4` + `--arm-mode prewrite`**，覆盖英文全量 114 题。首次写入前共享客服和模拟用户的历史。T0 直接执行，T1 在独立模拟库重建同一提案，经结构化审批后才允许写入。无写入提案的任务共用结果并计入分母。
 
-## 目录结构
-
-| 文件 | 归属 | 职责 |
-|---|---|---|
-| `common.py` | 公共层 | 硬预算熔断 `BudgetGuardedProvider`、无偏 `pass^k` 计算、Default-FAIL 质检 JSON 解析、重试封装 |
-| `domain_env.py` | 自建 20 题套件 | 离线内存订单库 `RetailDatabase`、读写工具、审批记录器、核心业务字段规范化哈希 |
-| `harness.py` | 自建 20 题套件 | `t0`（单 Agent）vs `t1`（独立只读质检）执行与可审计证据链对账 |
-| `tasks_20.py` | 自建 20 题套件 | 20 道冻结工单（单步写 / 先查再改 / 多步复合 / 政策陷阱各 5 题） |
-| `run_eval.py` | 自建 20 题入口 | 支持零费用 `--self-check` 与真模型 `k=3` 稳定性评测 |
-| `official_runner.py` | 官方 114 题入口 | 直接对接克隆的 `sierra-research/tau2-bench`（16 个官方工具 + 多轮用户模拟器 + 官方 DB 哈希），支持 `--resume` 断点续跑 |
-
-## 结果指标口径
-
-`ghost_resolution` 表示助手最后一条回复声称完成任务，但最终业务数据库状态与预期不符。此指标不依赖是否调用转人工工具。完成声明由末轮文本启发式识别，不等同于模型理解或用户满意度判断。
-
-自建工单与官方任务适配器使用同一套定义。旧版官方 114 题结果曾将“数据库不匹配且未调用转人工”记为 `ghost_resolution`，结果文件未保存助手最终回复，因此无法按新口径追溯重算。旧版该字段只可解读为“未转接且数据库不匹配”代理指标，不能与修正后的值直接比较。比较新旧实验时应重跑相同任务并记录评测器版本。
-
-## 可选轨迹导出
-
-在下方第 3 条命令中加入 `--save-traces`，并将 `--output` 换为新目录。首次可用 `--limit 1 --concurrency 1`。真实模型会产生费用。默认不导出，`--resume` 跳过已完成配对，无法补录旧结果。
-
-每组正常返回（包括判分失败）后写入 `traces/task-000/trial-001/t0/`、`t1/` 或 Code Mode 的 `ptc/`。先打开 `inspection.html` 查看客服工具调用，再按 `timeline.json` 的 events 顺序检查转接发生在 conversation 还是 rework，结合 verifier_verdict 和末尾的 outcome 判定。质检编号从 0 开始。
-
-`agent.jsonl`、`user.jsonl` 和每轮的 `verifier-N.jsonl` 可由 `load_files_trajectory_inspection` 读取。开发模式下，轨迹默认保存完整原始消息、思考内容、工具参数与结果，以及供应商 continuation state，便于复现和定位问题。文件可能含个人信息、提示词、订单数据和凭证状态，请只保存在受控的本地目录，不要提交或分享。异常退出或取消时当前组可能没有轨迹。
+写前审批和冻结轨迹共用 [V10 验证器](PREWRITE.zh.md)。运行 114 题时请显式指定数据集和 `--arm-mode prewrite`。默认的 `pair` 是写后复核。v4 是数据集的修订号，结果仅供项目内对照。
 
 ## 快速命令
 
-在 `python-pi-agent/` 目录下运行（PowerShell）：
+从仓库根目录进入 Python 项目。使用 Python 3.12、项目虚拟环境和 [Sierra τ²-bench 固定版本](https://github.com/sierra-research/tau2-bench/tree/d92229001ad574251e4696545abcae1e74c3edaf)。依赖组为 `.[tau2-eval]`，上游检出放在仓库根目录的 `.tmp/tau2-bench`。下列操作仅运行本地测试和参考动作。
 
 ```powershell
-$env:PYTHONPATH = "src"
-
-# 1. 零费用离线自检（验证脚本、预算护栏与中文报告生成）
-python evaluation/domains/tau2_retail/run_eval.py --self-check --output ../.tmp/evaluation/tau2-self-check
-
-# 2. 自建 20 题真模型受控对照（20 题 × k=3，带硬预算护栏）
-python evaluation/domains/tau2_retail/run_eval.py `
-  --config ../agent.yaml --env-file ../.env `
-  --limit 20 --k 3 --concurrency 3 --max-cost-cny 10.0 `
-  --output ../.tmp/evaluation/tau2-retail-20x3
-
-# 3. 官方 Sierra tau2-bench 零售 114 题全量多轮对照（需先克隆 tau2-bench 到 ../.tmp/tau2-bench）
-python evaluation/domains/tau2_retail/official_runner.py `
-  --tau2-repo ../.tmp/tau2-bench `
-  --config ../.tmp/evaluation/agent-fast.yaml --env-file ../.env `
-  --limit 114 --k 1 --concurrency 5 --max-cost-cny 80.0 `
-  --output ../.tmp/evaluation/official-tau2-retail-114
+Set-Location .\python-pi-agent
+$env:PYTHONPATH = 'src;evaluation/domains'
+$env:PYTHONUTF8 = '1'
+$env:TAU2_REPO = '../.tmp/tau2-bench'
+$py = '..\.venv\Scripts\python.exe'
+$variant = 'retail_en_114_fixed_v4'
+& $py -B -m tau2_retail.official_runner --dataset $variant --arm-mode prewrite --preflight-only
+& $py -B -m unittest tests.test_tau2_prewrite_pair tests.test_tau2_amounts tests.test_tau2_recovery tests.test_tau2_verifier
 ```
+
+将 `--preflight-only` 替换为 `--preview-prompts --start 24 --limit 1` 可在本地核对首轮提示词。冻结回归需要本地样本，未设置样本路径时跳过对应测试。详见下表。
+
+## 从哪里读代码
+
+| 问题 | 入口 | 验证 |
+|---|---|---|
+| 如何装配模拟用户、客服和两个实验组 | [official_runner.py](official_runner.py)、[prompts.py](prompts.py)、[shared_prefix.py](shared_prefix.py) | [共享前缀与审批](PREWRITE.zh.md) |
+| 谁能阻止写入 | [prewrite.py](prewrite.py)、[write_checks.py](write_checks.py)、[amounts.py](amounts.py) | [审批流程](PREWRITE.zh.md) |
+| 如何复核单次审批 | [verifier.py](verifier.py)、[verifier_schema.py](verifier_schema.py)、[safety.py](safety.py) | [冻结回放](v10_probe.py) |
+| 如何核验参考答案与最终得分 | [dataset.py](dataset.py)、[references.py](references.py)、[resolution.py](resolution.py)、[grading.py](grading.py) | [任务审计](AUDIT.zh.md) |
+| 如何追踪版本、费用和运行轨迹 | [manifest.py](manifest.py)、[common.py](common.py)、[traces.py](traces.py) | 输出目录里的 `manifest.json`、`launches.jsonl` 和 `traces/` |
+
+自建 20 题的 `run_eval.py`、`harness.py`、`domain_env.py` 和 `tasks_20.py` 用于独立教学。旧写后复核及 Code Mode 也各自独立，均不混入本轮统计。
+
+## 任务质量审计与第 105 题修订版
+
+原版 `retail_en_114` 保留上游行为。第 105 题原礼品卡余额 $17，无法支付两只水壶的 $21.10 差价。`retail_en_114_fix105_v1` 仅将该余额改为 $30。后续版本依次继承。沿用上面的环境执行离线审计，替换 `$variant` 可对照历史版本。
+
+```powershell
+$audit = "../.tmp/retail_audit_$(Get-Date -Format yyyyMMdd_HHmmss)"
+& $py -B -m tau2_retail.audit --dataset $variant --output $audit
+& $py -B -m unittest tests.test_tau2_audit tests.test_tau2_batch tests.test_tau2_references tests.test_tau2_resolution
+```
+
+检查 `ledger.md` 和 `audit.json`。替代动作 `accepted=true` 代表工具可执行，仍须结合用户意图判断是否应该得分。
+
+## 批量商品修改修订版
+
+`retail_en_114_fixed_v2` 通过 [batch.py](batch.py) 修复批量改款时多个新旧 SKU 的配对与计价。检查第 36 题的 `catalog_errors` 和 `reorder`，等价调序不应改变终态。
+
+## 多解判分修订版
+
+`retail_en_114_fixed_v3` 修订 52、61、64 题的参考口径。第 61、64 题分别接受 3、2 个终态。第 52 题还需解释没有合适升级选项。
+
+## 客户答复与转人工修订版
+
+`retail_en_114_fixed_v4` 补齐 12 题的答复要求，检查转人工和物流信息。第 10、12、25、50 题需要转接。
+
+## 结果指标口径
+
+- `resolved` 要求模拟用户正常结束且本题计分项通过，达到轮次上限计失败。114 题均核对数据库，112 题声明自然语言断言，v4 有 51 题包含非空断言。裁判异常记录在 `grading_error`。转接和交付证据计入 v4 主分。
+- 写前审批仅对 T1 的写工具生效。只有 `ALLOW` 执行，`BLOCK`、`NEED_CONFIRMATION`、`INCONCLUSIVE` 均不执行。模型建议、程序最终审批、工具执行和任务通过分别核对。拦截后完成也可能包含误拦后的重复确认。
+- `ghost_resolution` 通过末轮文本启发式判断客服是否在数据库不匹配时声称完成。旧版使用未转接代理指标，不能跨版本比较。
+
+## 可选轨迹导出
+
+使用 `--save-traces` 在 `traces/task-000/trial-001/` 下保存对应分支。打开 `inspection.html` 检查工具调用，按 `timeline.json` 中的 `prewrite_verdict` 对照 `agent.jsonl`、`user.jsonl` 和 `verifier-N.jsonl`。无分叉时只需一次对话。中断或导出失败时可能缺失轨迹，续跑不会补录已完成配对。原始轨迹含客户资料、提示词、工具返回和供应商状态，只在受控本地目录保存，不提交或对外分享。

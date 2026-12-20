@@ -1,5 +1,17 @@
 # Knowledge Map
 
+[写前审批与冻结回放](../evaluation/domains/tau2_retail/PREWRITE.zh.md)由 test_tau2_prewrite_pair、test_tau2_verifier、test_tau2_amounts 和 test_tau2_recovery 验证。掌握标准是能解释价格更正、重新授权、协议失败与最终写入的关系，区分单次判定和任务成功率。
+
+[客户答复与转人工](../evaluation/domains/tau2_retail/resolution.py)由 `test_tau2_resolution` 验证。掌握标准是能区分工具成功、客户收到通知和任务达成，并用脚本化裁判检验任一证据缺失的情况。
+
+[参考答案修订](../evaluation/domains/tau2_retail/references.py)由 `test_tau2_references` 验证。掌握标准是能从订单和库存推导所有允许款式，用退款金额、超预算和错误换货构造反例，并说明语义断言的作用。
+
+[批量修改](../evaluation/domains/tau2_retail/batch.py)由 `test_tau2_batch` 验证。掌握标准是能用原始商品行解释重复 ID 和交叉替换，验证重排不改终态、失败不改余额、成功只结算一次。
+
+[任务质量审计](../evaluation/domains/tau2_retail/AUDIT.zh.md)由 `audit.py` 回放，`audit_facts.py` 逐项查证，`test_tau2_audit` 验证修订范围。掌握标准是能区分参考失败、商品目录不一致、多解和主分漏判。
+
+英文零售对照实验的知识点包括场景选择、开场白角色、语义裁判和断点续跑。实现见 [retail_en_114](../evaluation/domains/tau2_retail/README.md) 的 `prompts.py`、`grading.py` 与 `manifest.py`。掌握标准是能通过 `test_tau2_prompts`、`test_tau2_protocol` 和 `test_tau2_traces` 区分数据库匹配、断言通过、转人工匹配与质检结论，并解释预检中第 64、105 题的风险。
+
 CLI 审查练习（2026-11-26）：用 `test_cli` 的 durable follow-up 重开、恢复取消和存储故障注入，证明新输入不会与后台审批重叠；用 `test_cli_console` 检查长参数完整可见、未知/复合/超预算参数拒绝和模型轮次隔离；用 `test_run_observation` 区分订阅关闭后丢弃与排空。掌握标准是解释为什么界面等待、会话持久性和流式消息边界是三个独立契约。见第 60 章与 ADR 0061。
 
 ## 循环与工具执行边界
@@ -215,3 +227,4 @@ pydicom 兼容环境已独立验证：固定 pytest 7.4.4 的镜像让旧 hooks 
 | 理论 | 实现 | 测试 | 教程与掌握标准 |
 |---|---|---|---|
 | 严格经公开 API 迁移非编码业务域；确定性 DB 终态哈希判分（`reward_basis=["DB"]`）；幽灵解决计量治理；`pass^k` 与独立验证协调开销权衡 | `evaluation/domains/tau2_retail/domain_env.py`（`RetailDatabase`、`RecordingApprovalPolicy`、`build_retail_tools`）与 `harness.py`（`ResolutionEvidenceBundle`、`run_retail_ticket`、`compare_retail_arms`） | `test_tau2_domain_adapter`（AST 公开 API 导入守卫、幽灵解决检出、可审计证据链对账、`t0` vs `t1` 与 `pass^k`） | [第 67 章](../tutorials/67-domain-portability-and-auditable-outcomes.md)、示例 71、ADR 0068；能证明不改核心代码即可接入带副作用业务域，用 durable log 量化幽灵解决率，并权衡验证器增益与协调开销 |
+| 原生输出契约与语义校验 | StructuredOutputSpec、QianwenProvider | test_qianwen_provider、test_model_request_recording、test_tau2_verifier | [第 68 章](../tutorials/68-native-structured-output.md)，能从请求快照解释模式和失败阶段 |

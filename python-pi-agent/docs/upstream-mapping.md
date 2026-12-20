@@ -1,5 +1,34 @@
 # Upstream Mapping
 
+[零售 V10](../evaluation/domains/tau2_retail/PREWRITE.zh.md) 对照 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `src/tau2/domains/retail/tools.py` 中 RetailTools 的七种写操作和 `data/tau2/domains/retail/policy.md` 的确认要求。共享前缀、差价复算、结构化证据和授权检查由项目实现，通过 ApprovalPolicy.review 接入。换货工具登记申请与差额，不能据此推断已扣款。
+
+语义评分复用 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `src/tau2/evaluator/evaluator_nl_assertions.py` 中 `NLAssertionsEvaluator.evaluate_nl_assertions` 渲染的提示词。传输与解析由本地 `grading.grade_language` 完成。
+
+英文零售 v4 对照 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `data/tau2/domains/retail/policy.md` 和 `RetailTools.transfer_to_human_agents`。转接工具仅返回成功文本，不改变数据库。将转接及通知纳入主分、修正 25 与 26 的参考动作、仅向 12 题的裁判提供客户可见对话均属于本地评测设计。
+
+v3 保留 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `EvaluationCriteria`、`Environment.make_tool_call` 和 `NLAssertionsEvaluator.evaluate_nl_assertions` 提示词。本地 `references.py` 只为 52、61、64 生成评测副本，`official_runner.py` 扩展了可接受的数据库终态。
+
+`retail_en_114_fixed_v2` 在本地替换 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `RetailTools.modify_pending_order_items` 批量分支。保留 `ToolKitBase.tools` 的注册顺序和 `Environment.make_tool_call` 调用路径。详见[回归结果](../evaluation/domains/tau2_retail/AUDIT.zh.md#批量修改回归结果)。
+
+[英文零售审计](../evaluation/domains/tau2_retail/AUDIT.zh.md)对照 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `domains/retail/environment.py::get_environment` 与 `tools.py::modify_pending_order_items`。`dataset.py` 的第 105 题初态调整仅用于本项目可选版本。上游数据与工具保持原样。
+
+## 英文零售实验 retail_en_114
+
+项目在正式写前审批中检查意图、提案、确认、政策与操作细节。商品操作另核对数量，部分办理时检查是否说明一次性限制。策略以已认证身份查询当前模拟库，模型仅收到审批所需的事实。具体见[共享前缀与审批](../evaluation/domains/tau2_retail/PREWRITE.zh.md)。
+
+第 105 题另用 `domains/retail/tools.py` 的 `exchange_delivered_order_items` 复验单次换货。该工具只接受 delivered 订单，提交后变为 exchange requested。部分换货需额外确认属于项目实验规则。上游零售政策规定每单只可提交一次，未规定本项目的结构化确认方式。
+
+对照 [Sierra τ²-bench d92229001ad574251e4696545abcae1e74c3edaf](https://github.com/sierra-research/tau2-bench/tree/d92229001ad574251e4696545abcae1e74c3edaf/src/tau2)。以下路径均相对于 `src/tau2/`。
+
+| 上游符号 | 本项目采用的行为 |
+|---|---|
+| `multilingual/runtime.py` 的 `load_language`、`resolve_task` | 选用 en / retail / text，完整题集显式传入空 split，使用种子 300 分配 persona |
+| `user/user_simulator.py` 的 `build_user_system_prompt`、`agent/llm_agent.py` 的 `SYSTEM_PROMPT` | 复用上游提示词，按 114 题逐项验证。Code Mode 另加工具说明 |
+| `orchestrator/orchestrator.py` 的 `initialize` 和 `environment/environment.py` 的 `get_response` | 双方共享开场白，工具执行后同步并调用 `to_json_str` |
+| `evaluator/evaluator.py`、`evaluator_env.py`、`evaluator_nl_assertions.py`、`evaluator_communicate.py`（均在 evaluator 目录） | 按 `reward_basis` 合并检查，参考动作在新库执行，实际结果取现场库哈希。借用 `NLAssertionsEvaluator.evaluate_nl_assertions` 的内联提示词和 `CommunicateEvaluator` 的语义模板与返回类型 |
+
+本项目使用自己的会话循环、轮次限制、T1 质检流程和受预算约束的配置模型。语义裁判严格检查断言是否齐全。与上游默认裁判模型、调用参数和轨迹回放机制有差异，比较结果时保留 `manifest.json`。详见[实验说明](../evaluation/domains/tau2_retail/README.md)。
+
 CLI 恢复与审批补充（2026-11-26）：本项目在公开 Runtime/Session/EventHub 上协调已恢复 follow-up 与终端输入，不新增执行循环或 durable 审批状态；输入先后顺序属于 CLI Consumer，恢复事实仍来自原日志。与 Pi 的 Session 生命周期/终端 Consumer 概念对照时，应区分逐模型消息展示与整个 Run，并保留本项目对存储失败和无法完整审阅参数的显式处理。见 ADR 0061 与第 60 章。
 
 循环协作类型提取和工具管线提取属于 Python 包内组织调整，定义位于 `runtime/loop_contracts.py` 与 `runtime/tool_execution.py`。沿用本文既有 Pi commit `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 与 DeepSeek Harness 概念映射，不新增上游符号或 API 等价承诺。Definition=原 Tool/审批/Gate 契约，Provider=原工具与策略，Consumer=包内 ToolCallExecutor 和同一个 Agent loop，Lifecycle=Agent 构造时快照、每次调用借用 scope、原 TaskGroup 清理，Evidence=快照/调度/取消/恢复与跨 run 身份测试。省略通用执行框架、新插件端口和分布式迁包；工具结果仍经原 writer 提交。共享 `_emit_agent_event` 和 fake gate/tool 直接测试只消除 Python 内部重复并加强证据，不增加能力端口或改变上述上游映射。
@@ -188,3 +217,5 @@ pydicom 的 pytest 兼容配方属于任务环境准备，复用已有 TaskEnvir
 ## 跨域基座适配与可审计解决证据链（ADR 0068）
 
 对应 τ²-bench（Sierra Research）的 `reward_basis=["DB"]` 确定性状态哈希判分与原生 `pass^k` 一致性指标，以及 arXiv:2512.08296 中“有无集中/独立验证节点”的核心对照。固定上游 Pi commit 与编码助手场景紧密结合；本项目通过仅依赖 `pi_agent_py.api` 的 `evaluation/domains/tau2_retail/` 适配器证明基座与业务域解耦，并将 durable event log 转化为可对账的 `ResolutionEvidenceBundle`。见 ADR 0068、第 67 章、示例 71。
+
+原生输出是本地 ProviderRequestContext 的扩展，映射千问 OpenAI 兼容 Chat Completions 的 response_format。未依赖上游 Pi 或 DeepSeek Harness 的具体实现。见 [ADR 0069](adr/0069-native-output.md)。

@@ -67,6 +67,10 @@ class BudgetGuardedProvider:
         self.cache_aware_cost = Decimal(0)
         self.requests_started = 0
 
+    @property
+    def output_modes(self) -> frozenset[str]:
+        return frozenset(getattr(self._provider, "output_modes", ()))
+
     async def stream(
         self,
         messages: Sequence[Message],
