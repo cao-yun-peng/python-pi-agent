@@ -1,0 +1,124 @@
+"""One append-only timeline per run. Replay never invokes the agent."""
+
+from dataclasses import asdict, dataclass
+import json
+from pathlib import Path
+import re
+from typing import TextIO
+from uuid import uuid4
+
+from .contracts import RepairTicket, State as S
+
+# Each edge records the outcome of the previous stage, not free-form model text.
+_EDGES = {
+    S.CREATED: {"start": S.REPRODUCING},
+    S.REPRODUCING: {"reproduced": S.REPAIRING, "not_reproduced": S.NOT_REPRODUCED},
+    S.REPAIRING: {
+        "submitted": S.TESTING,
+        "empty_patch": S.REWORKING,
+        "repeated_patch": S.REJECTED,
+    },
+    S.TESTING: {
+        "tests_passed": S.REVIEWING,
+        "tests_failed": S.REWORKING,
+        "invalid_tests": S.INVALID_EVIDENCE,
+    },
+    S.REVIEWING: {
+        "approved": S.ACCEPTING,
+        "defects": S.REWORKING,
+        "unavailable": S.VERIFIER_ERROR,
+    },
+    S.REWORKING: {"retry": S.REPAIRING, "exhausted": S.REJECTED},
+    S.ACCEPTING: {
+        "grade_passed": S.READY_FOR_REVIEW,
+        "grade_failed": S.REJECTED,
+        "invalid_grade": S.INVALID_EVIDENCE,
+    },
+}
+_ABORT = {"cancel": S.CANCELLED, "timeout": S.TIMEOUT, "error": S.INTERNAL_ERROR}
+
+
+@dataclass(frozen=True, slots=True)
+class RunEvent:
+    ticket_id: str
+    run_id: str
+    base_commit: str
+    max_rework_rounds: int
+    sequence: int = 1
+    state: S = S.CREATED
+    reason: str = "created"
+    attempt: int = 0
+    patch_sha256: str | None = None
+    schema_version: int = 1
+
+    def advance(self, reason: str, digest: str | None = None) -> "RunEvent":
+        if self.state not in _EDGES:
+            raise ValueError("already settled")
+        state = (_EDGES[self.state] | _ABORT).get(reason)
+        if state is None:
+            raise ValueError(f"invalid transition {self.state} / {reason}")
+        if reason in ("submitted", "repeated_patch"):
+            if not digest or not re.fullmatch("[0-9a-f]{64}", digest):
+                raise ValueError("missing patch digest")
+        elif digest is not None:
+            raise ValueError("unexpected patch change")
+        attempt = self.attempt + int(state == S.REPAIRING)
+        if attempt > self.max_rework_rounds + 1:
+            raise ValueError("rework budget exceeded")
+        return RunEvent(
+            self.ticket_id,
+            self.run_id,
+            self.base_commit,
+            self.max_rework_rounds,
+            self.sequence + 1,
+            state,
+            reason,
+            attempt,
+            None if state == S.REPAIRING else digest or self.patch_sha256,
+        )
+
+
+class Journal:
+    def __init__(self, ticket: RepairTicket, stream: TextIO):
+        self.stream = stream
+        self.current = RunEvent(
+            ticket.ticket_id, uuid4().hex, ticket.base_commit, ticket.max_rework_rounds
+        )
+        self._write(self.current)
+
+    def emit(self, reason: str, digest: str | None = None) -> RunEvent:
+        event = self.current.advance(reason, digest)
+        self._write(event)
+        self.current = event
+        return event
+
+    def _write(self, event: RunEvent) -> None:
+        self.stream.write(json.dumps(asdict(event)) + "\n")
+        self.stream.flush()
+
+
+def replay(path: Path) -> RunEvent:
+    """Validate transitions and return the last recorded state, even if interrupted."""
+    last = None
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            data = json.loads(line)
+            if last is None:
+                last = RunEvent(
+                    data["ticket_id"],
+                    data["run_id"],
+                    data["base_commit"],
+                    data["max_rework_rounds"],
+                )
+            else:
+                digest = (
+                    data["patch_sha256"]
+                    if data["reason"] in ("submitted", "repeated_patch")
+                    else None
+                )
+                last = last.advance(data["reason"], digest)
+            if data != asdict(last):
+                raise ValueError("inconsistent workflow event")
+    if last is None:
+        raise ValueError("empty workflow journal")
+    return last

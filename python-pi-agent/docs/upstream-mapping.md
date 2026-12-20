@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+单工单 P0.1 对照 Pi `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 `packages/agent/src/agent-loop.ts` 中 `agentLoop` 和 `agentLoopContinue` 的会话循环边界。任务验收与返工由本地应用层实现。借鉴 DeepSeek Harness 的显式能力接缝和可回放日志理念，不要求远程调度、插件注册服务或上游同名接口。见[第 69 章](../tutorials/69-single-ticket-repair.md)。
+
 [零售 V10](../evaluation/domains/tau2_retail/PREWRITE.zh.md) 对照 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `src/tau2/domains/retail/tools.py` 中 RetailTools 的七种写操作和 `data/tau2/domains/retail/policy.md` 的确认要求。共享前缀、差价复算、结构化证据和授权检查由项目实现，通过 ApprovalPolicy.review 接入。换货工具登记申请与差额，不能据此推断已扣款。
 
 语义评分复用 Sierra `d92229001ad574251e4696545abcae1e74c3edaf` 的 `src/tau2/evaluator/evaluator_nl_assertions.py` 中 `NLAssertionsEvaluator.evaluate_nl_assertions` 渲染的提示词。传输与解析由本地 `grading.grade_language` 完成。

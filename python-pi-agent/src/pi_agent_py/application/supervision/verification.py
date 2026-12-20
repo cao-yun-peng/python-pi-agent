@@ -88,6 +88,8 @@ class VerifierVerdict:
     summary: str
     verifier_session_id: str | None = None
     hygiene: PatchHygieneReport | None = None
+    # Distinguish an unavailable verdict from actionable patch defects.
+    verification_error: bool = False
 
     def to_dict(self) -> dict[str, JSONValue]:
         return {
@@ -120,6 +122,7 @@ def parse_verifier_verdict(
             review_ready=False,
             defects=("verifier returned non-JSON output; failing closed",),
             summary="Default-FAIL: verifier output could not be parsed as JSON.",
+            verification_error=True,
             verifier_session_id=verifier_session_id,
             hygiene=hygiene,
         )
@@ -129,6 +132,7 @@ def parse_verifier_verdict(
             review_ready=False,
             defects=("verifier JSON must be an object; failing closed",),
             summary="Default-FAIL: invalid verifier payload shape.",
+            verification_error=True,
             verifier_session_id=verifier_session_id,
             hygiene=hygiene,
         )
@@ -149,6 +153,7 @@ def parse_verifier_verdict(
             review_ready=False,
             defects=("verifier JSON missing required typed fields; failing closed",),
             summary="Default-FAIL: verifier verdict schema mismatch.",
+            verification_error=True,
             verifier_session_id=verifier_session_id,
             hygiene=hygiene,
         )
@@ -254,6 +259,7 @@ class FreshContextVerifier:
                 review_ready=False,
                 defects=(f"verifier runtime failed ({type(error).__name__}); failing closed",),
                 summary="Default-FAIL: verifier execution failed.",
+                verification_error=True,
                 verifier_session_id=verifier_session_id,
                 hygiene=hygiene,
             )

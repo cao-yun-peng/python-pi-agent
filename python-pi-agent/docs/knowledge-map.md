@@ -1,5 +1,7 @@
 # Knowledge Map
 
+单工单验收由 [RepairWorkflow](../src/pi_agent_py/application/repair/workflow.py) 和 [离线测试](../tests/test_repair_workflow.py) 覆盖。按[第 69 章](../tutorials/69-single-ticket-repair.md)练习，掌握标准是能解释会话结束、评审通过和终验通过的区别，并用过期补丁证据构造拒绝路径。真实工作区与判分留待后续阶段。
+
 [写前审批与冻结回放](../evaluation/domains/tau2_retail/PREWRITE.zh.md)由 test_tau2_prewrite_pair、test_tau2_verifier、test_tau2_amounts 和 test_tau2_recovery 验证。掌握标准是能解释价格更正、重新授权、协议失败与最终写入的关系，区分单次判定和任务成功率。
 
 [客户答复与转人工](../evaluation/domains/tau2_retail/resolution.py)由 `test_tau2_resolution` 验证。掌握标准是能区分工具成功、客户收到通知和任务达成，并用脚本化裁判检验任一证据缺失的情况。

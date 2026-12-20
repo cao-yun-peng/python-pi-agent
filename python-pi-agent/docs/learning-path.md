@@ -1,5 +1,7 @@
 # Learning Path
 
+学习独立质检后，运行[示例 73](../examples/73_offline_bug_repair.py)，按[第 69 章](../tutorials/69-single-ticket-repair.md)追踪两份补丁。把返工预算改为零，再解释为什么第一次测试通过仍会被拒绝。
+
 从[写前审批](../evaluation/domains/tau2_retail/PREWRITE.zh.md)开始。先在 test_tau2_prewrite_pair 核对分叉指纹、拒绝反馈和再次授权，再从 test_tau2_verifier 追踪模型建议、业务校验和最终判定。用 test_tau2_amounts 修改报价方向，观察为何旧确认无效。
 
 用[转人工对照](../evaluation/domains/tau2_retail/README.md#客户答复与转人工修订版)回放 25、26 两题，比较漏报单号、未调用转接工具和正常退货三种结果。再看第 57 题在数据库不变时为何仍要判定解释是否完整。
