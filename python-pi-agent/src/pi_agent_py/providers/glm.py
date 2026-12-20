@@ -43,6 +43,7 @@ from ._provider_support import (
     GLM_DEFAULT_MODEL,
     classify_http_error,
     parse_retry_after_seconds,
+    reject_unsupported_structured_output,
     validate_openai_compatible_config,
 )
 
@@ -189,6 +190,7 @@ class GLMProvider:
             raise ProviderError("GLM requires at least one message")
         if not 6 <= len(context.request_id) <= 64:
             raise ProviderError("GLM request_id must contain 6 to 64 characters")
+        reject_unsupported_structured_output("GLM", context)
 
         payload = self._build_payload(messages, tools, context=context)
         headers = {

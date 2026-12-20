@@ -11,6 +11,7 @@ import math
 from typing import Final
 from urllib.parse import urlparse
 
+from ..domain import ProviderRequestContext
 from ..errors import (
     ConfigurationError,
     ProviderAuthenticationError,
@@ -108,6 +109,18 @@ def classify_http_error(
         message,
         retryable=status_code >= 500,
     )
+
+
+def reject_unsupported_structured_output(
+    provider_name: str,
+    context: ProviderRequestContext,
+) -> None:
+    """Fail closed when a provider adapter does not implement structured output."""
+    if context.structured_output is not None:
+        raise ProviderError(
+            f"{provider_name} does not support structured_output "
+            f"(mode={context.structured_output.mode!r})"
+        )
 
 
 def parse_retry_after_seconds(value: str | None) -> float | None:

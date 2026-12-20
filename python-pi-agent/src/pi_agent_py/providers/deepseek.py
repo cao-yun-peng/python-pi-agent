@@ -42,6 +42,7 @@ from ._provider_support import (
     DEFAULT_TIMEOUT_SECONDS,
     classify_http_error,
     parse_retry_after_seconds,
+    reject_unsupported_structured_output,
     validate_openai_compatible_config,
 )
 
@@ -141,11 +142,11 @@ class DeepSeekProvider:
         context: ProviderRequestContext,
     ) -> AsyncIterator[ModelStreamEvent]:
         """Send model-visible history and yield normalized stream events."""
-        del context
         if self._closed:
             raise ProviderError("DeepSeek provider is closed")
         if not messages:
             raise ProviderError("DeepSeek requires at least one message")
+        reject_unsupported_structured_output("DeepSeek", context)
 
         payload = self._build_payload(messages, tools)
         headers = {

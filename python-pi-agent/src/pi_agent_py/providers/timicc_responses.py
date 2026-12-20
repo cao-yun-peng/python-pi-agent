@@ -41,6 +41,7 @@ from ._provider_support import (
     TIMICC_DEFAULT_BASE_URL,
     classify_http_error,
     parse_retry_after_seconds,
+    reject_unsupported_structured_output,
     validate_openai_compatible_config,
 )
 from ._sse import iter_sse
@@ -206,11 +207,11 @@ class TimiccResponsesProvider:
         *,
         context: ProviderRequestContext,
     ) -> AsyncIterator[ModelStreamEvent]:
-        del context
         if self._closed:
             raise ProviderError("TiMi Responses provider is closed")
         if not messages:
             raise ProviderError("TiMi Responses requires at least one message")
+        reject_unsupported_structured_output("TiMi Responses", context)
 
         headers = {
             "Authorization": f"Bearer {self._config.api_key}",
