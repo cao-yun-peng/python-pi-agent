@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 from hashlib import sha256
 import re
-from typing import Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +15,10 @@ class RepairTicket:
     criteria: tuple[str, ...]
     max_rework_rounds: int = 2
     timeout_seconds: int = 600
+    allowed_paths: tuple[str, ...] = ()
+    protected_paths: tuple[str, ...] = ()
+    acceptance_profile: str | None = None
+    max_model_requests: int = 30
 
     def __post_init__(self) -> None:
         if not isinstance(self.ticket_id, str) or not re.fullmatch(
@@ -38,20 +42,129 @@ class RepairTicket:
             raise ValueError("invalid rework budget")
         if type(self.timeout_seconds) is not int or self.timeout_seconds <= 0:
             raise ValueError("invalid timeout")
+        if type(self.max_model_requests) is not int or self.max_model_requests <= 0:
+            raise ValueError("invalid request budget")
+        if self.acceptance_profile is not None and (
+            not isinstance(self.acceptance_profile, str)
+            or not self.acceptance_profile.strip()
+        ):
+            raise ValueError("invalid acceptance profile")
+        for paths in (self.allowed_paths, self.protected_paths):
+            if not isinstance(paths, tuple) or any(
+                not isinstance(p, str) or not safe_path(p.removesuffix("/"))
+                for p in paths
+            ):
+                raise ValueError("expected relative POSIX paths")
 
     @property
     def prompt(self) -> str:
         return self.problem + "\nAcceptance criteria:\n- " + "\n- ".join(self.criteria)
 
 
+def safe_path(path: str) -> bool:
+    return not any(c in path for c in "\\\x00:\r\n") and all(
+        part not in ("", ".", "..")
+        and part.casefold() != ".git"
+        and part == part.rstrip(" .")
+        for part in path.split("/")
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PatchMetadata:
+    changed_files: tuple[str, ...]
+    additions: int
+    deletions: int
+    symlink: bool = False
+
+
+def parse_patch_metadata(diff: str) -> PatchMetadata:
+    """Collect both sides of renames/deletions. Unknown path encodings fail closed."""
+    paths: dict[str, None] = {}
+    additions = deletions = 0
+    symlink = False
+    old_left = new_left = 0
+
+    def record(name: str) -> None:
+        if not safe_path(name) or '"' in name:
+            raise ValueError("unsafe or unsupported diff path")
+        paths[name] = None
+
+    for line in diff.split("\n"):
+        line = line.removesuffix("\r")
+        if old_left or new_left:
+            if line.startswith("\\ No newline at end of file"):
+                continue
+            if line.startswith(("-", " ")):
+                old_left -= 1
+            if line.startswith(("+", " ")):
+                new_left -= 1
+            if old_left < 0 or new_left < 0 or not line.startswith(("+", "-", " ")):
+                raise ValueError("invalid unified diff hunk")
+            additions += int(line.startswith("+"))
+            deletions += int(line.startswith("-"))
+        elif line.startswith("diff --git "):
+            match = re.fullmatch(r"diff --git a/(.+?) b/(.+)", line)
+            if not match:
+                raise ValueError("unsupported git header")
+            record(match[1])
+            record(match[2])
+        elif line.startswith("@@ "):
+            ranges = re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line)
+            if not ranges:
+                raise ValueError("invalid hunk ranges")
+            old_left, new_left = (int(value) for value in ranges.groups("1"))
+        elif line.startswith(("--- ", "+++ ")):
+            name = line[4:].split("\t", 1)[0]
+            if name != "/dev/null":
+                record(name[2:] if name.startswith(("a/", "b/")) else name)
+        elif line.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+            record(line.split(" ", 2)[2])
+        elif line.startswith(
+            ("new file mode ", "deleted file mode ", "old mode ", "new mode ", "index ")
+        ):
+            symlink |= line.rstrip().endswith(" 120000")
+    if old_left or new_left:
+        raise ValueError("incomplete unified diff")
+    return PatchMetadata(tuple(paths), additions, deletions, symlink)
+
+
 @dataclass(frozen=True, slots=True)
 class PatchCandidate:
     attempt: int
     diff: str
+    changed_files: tuple[str, ...] = ()
+    additions: int = 0
+    deletions: int = 0
+
+    @classmethod
+    def from_diff(cls, attempt: int, diff: str) -> "PatchCandidate":
+        meta = parse_patch_metadata(diff)
+        return cls(attempt, diff, meta.changed_files, meta.additions, meta.deletions)
 
     @property
     def sha256(self) -> str:
         return sha256(self.diff.encode("utf-8")).hexdigest()
+
+
+class ReproductionResult(StrEnum):
+    REPRODUCED = auto()
+    NOT_REPRODUCED = auto()
+    ENVIRONMENT_ERROR = auto()
+    TEST_INVALID = auto()
+    TIMEOUT = auto()
+
+
+Phase = Literal["reproduce", "verify", "grade"]
+Outcome = Literal[
+    "reproduced",
+    "not_reproduced",
+    "passed",
+    "failed",
+    "environment_error",
+    "test_invalid",
+    "timeout",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,9 +173,27 @@ class TestEvidence:
     executed: int
     passed: bool
 
-    def valid_for(self, patch: PatchCandidate) -> bool:
+    base_commit: str = ""
+    suite_sha256: str = ""
+    phase: Phase = "verify"
+    outcome: Outcome = "passed"
+    passed_count: int = 0
+    failed_count: int = 0
+    skipped_count: int = 0
+    exit_code: int | None = None
+    duration_ms: int = 0
+    summary: str = ""
+    log_ref: str | None = None
+
+    def valid_for(
+        self, patch: PatchCandidate, *, base_commit: str, suite_sha256: str
+    ) -> bool:
         return (
             self.patch_sha256 == patch.sha256
+            and self.base_commit == base_commit
+            and self.suite_sha256 == suite_sha256
+            and re.fullmatch("[a-f0-9]{40}", base_commit) is not None
+            and re.fullmatch("[a-f0-9]{64}", suite_sha256) is not None
             and type(self.executed) is int
             and self.executed > 0
             and type(self.passed) is bool
@@ -70,9 +201,12 @@ class TestEvidence:
 
 
 class Checks(Protocol):
-    """Implementations own their environments. False means a valid negative result."""
+    """Profiled runners return a classified result and pin suite_sha256.
 
-    async def reproduce(self, ticket: RepairTicket) -> bool: ...
+    Boolean reproduction is reserved for the original unprofiled simulators.
+    """
+
+    async def reproduce(self, ticket: RepairTicket) -> ReproductionResult | bool: ...
     async def test(
         self, ticket: RepairTicket, patch: PatchCandidate
     ) -> TestEvidence: ...
@@ -81,8 +215,20 @@ class Checks(Protocol):
     ) -> TestEvidence: ...
 
 
+@runtime_checkable
+class ProfiledChecks(Checks, Protocol):
+    @property
+    def suite_sha256(self) -> str: ...
+
+    async def reproduce(self, ticket: RepairTicket) -> ReproductionResult: ...
+
+
 class State(StrEnum):
     CREATED = auto()
+    PREPARING = auto()
+    POLICY_DENIED = auto()
+    ENVIRONMENT_ERROR = auto()
+    BUDGET_EXHAUSTED = auto()
     REPRODUCING = auto()
     REPAIRING = auto()
     TESTING = auto()

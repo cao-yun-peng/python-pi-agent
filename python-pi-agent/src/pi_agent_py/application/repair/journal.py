@@ -11,14 +11,20 @@ from .contracts import RepairTicket, State as S
 
 # Each edge records the outcome of the previous stage, not free-form model text.
 _EDGES = {
-    S.CREATED: {"start": S.REPRODUCING},
-    S.REPRODUCING: {"reproduced": S.REPAIRING, "not_reproduced": S.NOT_REPRODUCED},
+    S.CREATED: {"start": S.REPRODUCING, "prepare": S.PREPARING},
+    S.PREPARING: {"start": S.REPRODUCING},
+    S.REPRODUCING: {
+        "reproduced": S.REPAIRING,
+        "not_reproduced": S.NOT_REPRODUCED,
+        "reproduction_invalid": S.INVALID_EVIDENCE,
+    },
     S.REPAIRING: {
         "submitted": S.TESTING,
         "empty_patch": S.REWORKING,
         "repeated_patch": S.REJECTED,
     },
     S.TESTING: {
+        "defects": S.REWORKING,
         "tests_passed": S.REVIEWING,
         "tests_failed": S.REWORKING,
         "invalid_tests": S.INVALID_EVIDENCE,
@@ -35,7 +41,14 @@ _EDGES = {
         "invalid_grade": S.INVALID_EVIDENCE,
     },
 }
-_ABORT = {"cancel": S.CANCELLED, "timeout": S.TIMEOUT, "error": S.INTERNAL_ERROR}
+_ABORT = {
+    "cancel": S.CANCELLED,
+    "timeout": S.TIMEOUT,
+    "error": S.INTERNAL_ERROR,
+    "policy_denied": S.POLICY_DENIED,
+    "environment_error": S.ENVIRONMENT_ERROR,
+    "budget_exhausted": S.BUDGET_EXHAUSTED,
+}
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+P0.3 延续 Pi `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 `packages/agent/src/agent-loop.ts` 中 `agentLoop` 边界。本地门禁与测试适配器沿用 DeepSeek Harness 的显式能力接缝思路。补丁、提交和套件的证据关联为本项目应用层设计，见[第 71 章](../tutorials/71-local-red-green.md)。
+
 P0.2 对照 Pi `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 `packages/coding-agent/src/core/tools/read.ts` 中 `createReadTool` 及同目录 `edit.ts` 中 `createEditTool`。本地复用 Python 工作区工具，借鉴 DeepSeek Harness 的显式能力接缝，将补丁导出作为独立的 PatchSource。临时单文件仓库与候选归档为本地设计。见[第 70 章](../tutorials/70-real-git-repair.md)。
 
 单工单 P0.1 对照 Pi `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 `packages/agent/src/agent-loop.ts` 中 `agentLoop` 和 `agentLoopContinue` 的会话循环边界。任务验收与返工由本地应用层实现。借鉴 DeepSeek Harness 的显式能力接缝和可回放日志理念，不要求远程调度、插件注册服务或上游同名接口。见[第 69 章](../tutorials/69-single-ticket-repair.md)。

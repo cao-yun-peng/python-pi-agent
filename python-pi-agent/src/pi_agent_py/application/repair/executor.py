@@ -5,9 +5,38 @@ import json
 from pathlib import Path
 from typing import Protocol
 
+from ...domain import ProviderRequestContext
+from ...errors import AgentLoopLimitError
+from ...ports import ModelProvider
+from ...providers.dispatch import bind_model_dispatch
 from ...runtime.session import AgentSession
-from .contracts import State
+from .contracts import RepairTicket, State
 from .journal import RunEvent
+
+
+class RepairBudget:
+    """Bind the same per-ticket dispatch limit to builder and reviewer."""
+
+    def __init__(self, ticket: RepairTicket):
+        self.remaining = ticket.max_model_requests
+        self.exhausted = False
+
+    def bind(self, provider: ModelProvider) -> ModelProvider:
+        return bind_model_dispatch(provider, self)
+
+    async def before_dispatch(self, context: ProviderRequestContext) -> None:
+        if not self.remaining:
+            self.exhausted = True
+            raise AgentLoopLimitError("repair request budget exhausted")
+        self.remaining -= 1
+
+
+class ToolPolicyDenied(RuntimeError):
+    """An unresolved permission failure must not be retried by the workflow."""
+
+
+class ToolUnavailable(RuntimeError):
+    """An unresolved infrastructure error makes a candidate unreliable."""
 
 
 class PatchSource(Protocol):
@@ -43,9 +72,52 @@ class SessionRepairExecutor:
                     "version": meta.get("version") if isinstance(meta, dict) else None,
                 }
                 stream.write(json.dumps(event) + "\n")
-        if any(message.is_error for message in current):
-            raise RuntimeError("tool failed; refusing to export an incomplete attempt")
-        patch = await self.workspace.export_patch()
+        # Only a later successful invocation of the same tool on the same path
+        # can clear a fatal error. An unrelated read cannot clear a denied edit.
+        paths = {
+            call.id: str(call.arguments.get("path", ""))
+            for entry in result.messages
+            for call in entry.tool_calls
+        }
+        pending: dict[tuple[str | None, str], RuntimeError] = {}
+        for message in reversed(current):
+            key = (message.tool_name, paths.get(message.tool_call_id or "", ""))
+            if not message.is_error:
+                pending.pop(key, None)
+                continue
+            meta = message.structured_content
+            code = meta.get("code") if isinstance(meta, dict) else None
+            content = message.content.lower()
+            if code in ("permission_denied", "symlink_denied", "policy_denied") or any(
+                marker in content
+                for marker in ("denied", "blocked by", "not authorized")
+            ):
+                pending[key] = ToolPolicyDenied("tool failed: permission denied")
+            elif code in (
+                "unavailable",
+                "outcome_unknown",
+                "protocol_error",
+                "timeout",
+            ) or any(
+                marker in content
+                for marker in ("execution failed", "timed out", "unavailable")
+            ):
+                pending.setdefault(
+                    key, ToolUnavailable("tool failed: infrastructure unavailable")
+                )
+        if pending:
+            raise next(
+                (
+                    error
+                    for error in pending.values()
+                    if isinstance(error, ToolPolicyDenied)
+                ),
+                next(iter(pending.values())),
+            )
+        try:
+            patch = await self.workspace.export_patch()
+        except OSError as exc:
+            raise ToolUnavailable("patch export failed") from exc
         with (self.output / f"attempt-{self.attempt:02}.diff").open("xb") as artifact:
             artifact.write(patch.encode("utf-8"))
         return patch

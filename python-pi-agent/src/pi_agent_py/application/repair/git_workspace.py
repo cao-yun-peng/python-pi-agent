@@ -21,14 +21,18 @@ from ...tools.workspace.sandbox_backend import project_workspace_text
 from ..evaluation.docker import run_command
 
 
+def minimal_environment() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "PATHEXT", "COMSPEC"}
+    }
+
+
 async def _git(root: Path, *args: str, stdin: bytes | None = None) -> str:
     # Do not inherit GIT_DIR, index overrides, hooks, credentials or global filters.
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k.upper()
-        in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATHEXT", "COMSPEC"}
-    }
+    env = minimal_environment()
+    env.update(TEMP=str(root), TMP=str(root), TMPDIR=str(root))
     env.update(
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
@@ -52,25 +56,50 @@ async def _git(root: Path, *args: str, stdin: bytes | None = None) -> str:
     )
     result = await run_command(command, 15, stdin=stdin, env=env)
     if result.code or result.truncated:
-        raise RuntimeError(
-            f"fixture git {args[0]} failed or truncated (exit {result.code})"
-        )
+        raise OSError(f"fixture git {args[0]} failed or truncated (exit {result.code})")
     return result.stdout
 
 
 @dataclass(frozen=True, slots=True)
 class ParserWorkspace:
-    """Trusted temporary fixture only. One existing file, no shell or create tool."""
+    """Trusted, single-owner fixture. Tests are optionally visible, always immutable."""
 
     root: Path
     base_commit: str
     limits: WorkspaceReadLimits = WorkspaceReadLimits(max_file_bytes=65536)
+    multi_file: bool = False
+    expose_tests: bool = True
+
+    @property
+    def source(self) -> str:
+        return "src/parser.py" if self.multi_file else "parser.py"
+
+    @property
+    def suite(self) -> tuple[str, ...]:
+        return (
+            ("tests/test_parser.py", "tests/test_regression.py")
+            if self.multi_file
+            else ()
+        )
+
+    async def snapshot(self, root: Path, patch: str = "") -> None:
+        """Materialize committed files, never a copy of the builder's working tree."""
+        await _git(root, "init", "--quiet", "--template=")
+        for name in (self.source, *self.suite):
+            dest = root / name
+            dest.parent.mkdir(exist_ok=True)
+            data = await _git(self.root, "show", f"{self.base_commit}:{name}")
+            dest.write_bytes(data.encode("utf-8"))
+        if patch:
+            await _git(
+                root, "apply", "--whitespace=nowarn", "-", stdin=patch.encode("utf-8")
+            )
 
     def _read(self, name: str) -> bytes:
-        if name != "parser.py":
+        if name != self.source and not (self.expose_tests and name in self.suite):
             raise WorkspaceFileError("permission_denied")
         path = self.root / name
-        if path.is_symlink():
+        if path.is_symlink() or path.parent.resolve() != path.parent.absolute():
             raise WorkspaceFileError("symlink_denied")
         if not path.is_file() or path.stat().st_nlink != 1:
             raise WorkspaceFileError("not_file")
@@ -95,6 +124,8 @@ class ParserWorkspace:
 
     async def edit_text(self, request: WorkspaceEditRequest) -> WorkspaceMutationResult:
         # No await between version check and atomic replace in this single-owner fixture.
+        if request.path != self.source:
+            raise WorkspaceFileError("permission_denied")
         if not request.expected_version:
             raise WorkspaceFileError("conflict")
         try:
@@ -111,7 +142,7 @@ class ParserWorkspace:
             pending = self.root / ".parser.pending"
             with pending.open("xb") as output:
                 output.write(updated)
-            pending.replace(self.root / "parser.py")
+            pending.replace(self.root / self.source)
         except OperationError as exc:
             raise WorkspaceFileError(exc.code) from exc
         except OSError as exc:
@@ -134,7 +165,7 @@ class ParserWorkspace:
             "--no-textconv",
             self.base_commit,
             "--",
-            "parser.py",
+            ".",
         )
 
     async def check_patch(self, patch: bytes) -> None:
@@ -143,15 +174,36 @@ class ParserWorkspace:
 
 
 @asynccontextmanager
-async def temporary_parser_repo() -> AsyncIterator[ParserWorkspace]:
+async def temporary_parser_repo(
+    *, multi_file: bool = False, expose_tests: bool = True
+) -> AsyncIterator[ParserWorkspace]:
     """Create the same base commit on every run, then release all files on exit."""
     with TemporaryDirectory(prefix="repair-") as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()
         await _git(root, "init", "--quiet", "--template=", "--object-format=sha1")
-        (root / "parser.py").write_bytes(
+        if multi_file:
+            (root / "src").mkdir()
+            (root / "tests").mkdir()
+            (root / "tests/test_parser.py").write_bytes(
+                b"import unittest\nfrom parser import normalize\n\n"
+                b"class ParserTests(unittest.TestCase):\n"
+                b"    def test_none_input(self):\n"
+                b"        self.assertEqual(normalize(None), '')\n"
+            )
+            (root / "tests/test_regression.py").write_bytes(
+                b"import unittest\nfrom parser import normalize\n\n"
+                b"class RegressionTests(unittest.TestCase):\n"
+                b"    def test_strip(self):\n"
+                b"        self.assertEqual(normalize(' abc '), 'abc')\n"
+                b"    def test_empty(self):\n"
+                b"        self.assertEqual(normalize(''), '')\n"
+            )
+        (root / ("src/parser.py" if multi_file else "parser.py")).write_bytes(
             b"def normalize(value):\n    return value.strip()\n"
         )
-        await _git(root, "add", "--", "parser.py")
+        await _git(root, "add", "--", ".")
         await _git(root, "commit", "--quiet", "-m", "fixture: initial parser")
         base = (await _git(root, "rev-parse", "HEAD")).strip()
-        yield ParserWorkspace(root, base)
+        yield ParserWorkspace(
+            root, base, multi_file=multi_file, expose_tests=expose_tests
+        )

@@ -1,5 +1,7 @@
 # Knowledge Map
 
+P0.3 的[本地执行器](../src/pi_agent_py/application/repair/testing.py)和[门禁](../src/pi_agent_py/application/repair/patch_checks.py)配合[第 71 章](../tutorials/71-local-red-green.md)与[示例 75](../examples/75_local_red_green.py)。掌握标准是能识别零用例、过期摘要与受保护路径，并解释修复和回归的区别。运行验证待完成。
+
 真实工具与 Git 补丁由 [SessionRepairExecutor](../src/pi_agent_py/application/repair/executor.py) 和 [Git 测试](../tests/test_repair_git.py) 覆盖。完成[第 70 章](../tutorials/70-real-git-repair.md)后，应能说明文件版本、补丁摘要、可应用性和行为正确性分别证明什么。
 
 单工单验收由 [RepairWorkflow](../src/pi_agent_py/application/repair/workflow.py) 和 [离线测试](../tests/test_repair_workflow.py) 覆盖。按[第 69 章](../tutorials/69-single-ticket-repair.md)练习，掌握标准是能解释会话结束、评审通过和终验通过的区别，并用过期补丁证据构造拒绝路径。真实工作区与判分留待后续阶段。

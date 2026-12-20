@@ -1,5 +1,7 @@
 # Learning Path
 
+完成 Git 补丁导出后阅读[第 71 章](../tutorials/71-local-red-green.md)和[示例 75](../examples/75_local_red_green.py)，解释为什么只有目标用例的指定异常可以证明复现，以及哪些失败可以交给 Builder 返工。
+
 完成第 69 章后运行[示例 74](../examples/74_git_bug_repair.py)，按[第 70 章](../tutorials/70-real-git-repair.md)对照两次 read 与 edit 的版本，解释第二版为什么能独立应用到基础提交。
 
 学习独立质检后，运行[示例 73](../examples/73_offline_bug_repair.py)，按[第 69 章](../tutorials/69-single-ticket-repair.md)追踪两份补丁。把返工预算改为零，再解释为什么第一次测试通过仍会被拒绝。

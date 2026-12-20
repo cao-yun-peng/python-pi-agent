@@ -1,5 +1,7 @@
 # Architecture
 
+P0.3 在 application/repair 内先核验路径和卫生，再从基础提交构造独立目录执行目标用例与回归套件。RepairBudget 通过现有 dispatch hook 显式共享，TestEvidence 绑定补丁、提交和套件摘要。见 [ADR 0072](adr/0072-local-repair-evidence.md)。
+
 P0.2 将 SessionRepairExecutor.repair 注入原工单流程。临时仓库提供 ReadTool、EditTool 和 PatchSource，模型回复不参与拼接补丁。基线索引检查可应用性，候选摘要决定可交付字节。见 [ADR 0071](adr/0071-disposable-git-repair.md)。
 
 单工单 P0.1 由 application/repair 编排。RepairTicket → 复现 → 修复回调 → 测试 → 独立评审 → 终验。工单事件单独写入 JSONL，回放复用 RunEvent.advance。调用方持有 Builder 会话和检查适配器。见 [ADR 0070](adr/0070-single-ticket-workflow.md)。
