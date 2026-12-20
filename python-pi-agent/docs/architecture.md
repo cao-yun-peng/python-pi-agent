@@ -117,7 +117,7 @@ domain.py / execution_domain.py <- ports.py <- runtime/ <- application/ <- api.p
 - `tools/shell.py` 提供模型侧 `BashTool` Consumer 和 `SandboxedBashExecutor` Provider；前者只投影命名后的 `command/workdir/timeout_seconds`，后者把工作目录限制在 `/workspace`、施加超时上限，并以固定 `/bin/bash -lc` argv 消费 `ProcessSandbox`。直接消费 `ProcessSandbox` 的 `SandboxedShellTool` 也位于本模块。
 - `tools/sandbox.py` 提供真正的 `ProcessSandbox` Provider；首个实现通过 Docker 隔离 workspace Shell。
 - `plugins.py` 提供显式、事务化的 `PluginHost`，把 Tool、Hook 与 cleanup 组合成不可变能力快照。
-- `cli/` 是参考应用，不是核心层。`entrypoint.py` 解析命令（`check/chat/run/inspect`）与退出码，`assembly.py` 按“会话锁 → 配置/Profile → Store/Builder → Runtime → Session”显式接线，`console.py` 独占终端输入/输出与事件渲染，`approval.py` 只实现进程内 `ApprovalPolicy`，`sessions.py` 管理 CLI ID、文件路径和 sidecar 占用锁。`inspect` 子命令完全只读，经 `pi_agent_py.api` 调用 `application/inspection.py` 与 `observability/inspection.py`，不构建 Runtime、不获取 `.lock`、不操作 JSONL 内部结构。
+- `cli/` 是参考应用，不是核心层。`entrypoint.py` 解析命令（`check/chat/run/inspect`）与退出码，`assembly.py` 按“会话锁 → 配置/Profile → Store/Builder → Runtime → Session”显式接线，`console.py` 独占终端输入/输出与事件渲染，`approval.py` 只实现进程内 `ApprovalPolicy`，`sessions.py` 管理 CLI ID、文件路径和 sidecar 占用锁。`inspect` 子命令完全只读，经 `pi_agent_py.api` 调用 `application/inspection.py` 与 `observability/inspection/`，不构建 Runtime、不获取 `.lock`、不操作 JSONL 内部结构。
 
 ## 目录约束
 
