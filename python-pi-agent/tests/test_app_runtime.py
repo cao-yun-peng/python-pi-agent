@@ -8,6 +8,7 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Never
 
+from pi_agent_py.api import StructuredOutputSpec
 from pi_agent_py import (
     AgentComponents,
     AgentEvent,
@@ -156,6 +157,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             compaction_strategy_factory=lambda: compactor,
             next_turn_hook_factory=lambda: hook,
             max_model_requests=2,
+            structured_output=StructuredOutputSpec(),
         )
         runtime = await (
             AgentRuntimeBuilder()
@@ -193,6 +195,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "next_turn_hook": (len(hook.calls), 2),
             "system_prompt": (provider.requests[0][0].content, "Be concise."),
             "prompt_spec": (profile.prompt_spec, None),
+            "structured_output": (provider.request_contexts[0].structured_output, StructuredOutputSpec()),
             "max_model_requests": (len(provider.requests), 5),
         }
         # Every field must be observed through the Builder above, except concurrency,

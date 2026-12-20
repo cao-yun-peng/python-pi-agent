@@ -11,6 +11,7 @@ from typing import cast
 
 from pi_agent_py.api import (
     AgentComponents,
+    StructuredOutputSpec,
     SystemPromptSpec,
     AgentEvent,
     AgentEventEnvelope,
@@ -270,6 +271,32 @@ class SessionSpecTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(dict(session.metadata), {})
                 await session.run("second")
 
+    async def test_reopen_compares_native_output_by_value(self) -> None:
+        provider = FakeProvider([])
+        base = AgentComponents(provider)
+
+        class Resolver:
+            name = "answer"
+
+            async def resolve(
+                self, session_id: str, request: SessionOpenRequest
+            ) -> SessionSpec:
+                output = StructuredOutputSpec(name=self.name, schema={"type": "object"})
+                return SessionSpec(base.replace(structured_output=output))
+
+        resolver = Resolver()
+        runtime = await (
+            AgentRuntimeBuilder()
+            .with_provider(provider)
+            .with_session_spec_resolver(resolver)
+            .build()
+        )
+        async with runtime, await runtime.open_session("s"):
+            async with await runtime.open_session("s"):
+                resolver.name = "different"
+                with self.assertRaises(RuntimeStateError):
+                    await runtime.open_session("s")
+
     async def test_all_component_changes_are_detected_by_identity_or_value(
         self,
     ) -> None:
@@ -288,6 +315,7 @@ class SessionSpecTests(unittest.IsolatedAsyncioTestCase):
             "next_turn_hook": object(),
             "system_prompt": "changed",
             "prompt_spec": SystemPromptSpec("Changed"),
+            "structured_output": StructuredOutputSpec(),
             "max_model_requests": 2,
             "max_concurrent_tool_calls": 2,
         }

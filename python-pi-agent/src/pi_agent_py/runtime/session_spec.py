@@ -37,7 +37,8 @@ class SessionSpec:
             first = getattr(self.components, component.name)
             second = getattr(other.components, component.name)
             if component.name in {
-                "system_prompt", "prompt_spec", "max_model_requests", "max_concurrent_tool_calls",
+                "system_prompt", "prompt_spec", "structured_output",
+                "max_model_requests", "max_concurrent_tool_calls",
             }:
                 if first != second:
                     return False
