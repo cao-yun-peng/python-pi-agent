@@ -60,8 +60,8 @@ class WorkingStateSnapshot:
 
 def _call_target_key(tool_name: str | None, args: dict[str, object] | None, structured: object) -> tuple[str, str]:
     path = ""
-    if isinstance(args, dict) and isinstance(args.get("path"), str):
-        path = args["path"]
+    if isinstance(args, dict) and isinstance(arg_path := args.get("path"), str):
+        path = arg_path
     elif isinstance(structured, dict) and isinstance(structured.get("path"), str):
         path = structured["path"]
     elif args:

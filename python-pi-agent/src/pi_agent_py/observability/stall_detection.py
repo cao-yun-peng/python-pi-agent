@@ -140,7 +140,7 @@ def _extract_steps(messages: Sequence[Message]) -> list[_StepSummary]:
                     path = args["path"]
                 elif structured is not None and isinstance(structured.get("path"), str):
                     path = structured["path"]
-                if path:
+                if isinstance(path, str) and path:
                     edited.append(path)
             elif tmsg.tool_name == "verify":
                 if structured is None or structured.get("accepted") is True:

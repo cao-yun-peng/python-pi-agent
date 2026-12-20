@@ -404,7 +404,7 @@ class RestrictedSubagentFactory:
             result = await runtime.run(child_id, prompt)
             scope.ensure_active()
             raw_content = result.message.content
-            structured: dict[str, object] = {
+            structured: JSONObject = {
                 "child_session_id": child_id, "profile": profile,
                 "usage": asdict(result.usage) if result.usage is not None else None,
             }

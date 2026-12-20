@@ -55,11 +55,11 @@ class DockerBashSettings:
             or not self.workspace_root.is_absolute()
         ):
             raise ConfigurationError("bash.workspace_root must be an absolute path")
-        for name, value in (
+        for name, text in (
             ("image", self.image),
             ("docker_executable", self.docker_executable),
         ):
-            if not isinstance(value, str) or not value.strip() or "\x00" in value:
+            if not isinstance(text, str) or not text.strip() or "\x00" in text:
                 raise ConfigurationError(
                     f"bash.{name} must be a non-empty string without NUL"
                 )

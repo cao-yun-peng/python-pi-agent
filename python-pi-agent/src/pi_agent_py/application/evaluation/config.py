@@ -12,7 +12,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from ...context.compaction import ModelCompactionStrategy, TokenThresholdCompactionPolicy
 from ...context.observation_masking import CacheEconomicsPolicy, ObservationMaskingContextStrategy

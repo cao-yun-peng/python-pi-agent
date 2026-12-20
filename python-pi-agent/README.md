@@ -19,7 +19,7 @@ Windows PowerShell，在仓库根目录执行：
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 Set-Location .\python-pi-agent
-python -m pip install -e ".[dev,mcp]"
+python -m pip install -e ".[dev,mcp,otel]"
 python examples\01_minimal_loop.py
 python -m unittest discover -s tests -q
 ```
@@ -218,7 +218,7 @@ python -m ruff check src tests
 python -m mypy
 ```
 
-GitHub Actions 在 Linux 和 Windows 上用 Python 3.11、3.12、3.13 安装包并执行离线测试。静态检查使用 Python 3.11，Ruff 检查源码与测试，mypy 以 strict 模式检查稳定接口、核心契约、schema 与 MCP 传输/配置模块。常规 CI 中 Docker 集成测试保持跳过，本地可通过 `PI_AGENT_DOCKER_IMAGE` 显式启用。
+GitHub Actions 在 Linux 和 Windows 上用 Python 3.11、3.12、3.13 安装包并执行离线测试。静态检查使用 Python 3.11，Ruff 检查源码与测试。直接运行 `python -m mypy` 会以 strict 模式递归检查整个 `src/pi_agent_py`，新增和迁移模块无需维护名单。开发依赖包含 YAML 和 JSON Schema 的类型声明。常规 CI 中 Docker 集成测试保持跳过，本地可通过 `PI_AGENT_DOCKER_IMAGE` 显式启用。
 
 ## 专题说明
 

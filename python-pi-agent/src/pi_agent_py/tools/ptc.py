@@ -83,6 +83,9 @@ class PtcLimits:
             raise ValueError("max_tool_calls must be a positive integer")
 
 
+PtcEnforcement = Literal["full", "partial", "restricted_subprocess", "container_shell"]
+
+
 @dataclass(frozen=True, slots=True)
 class PtcExecutionResult:
     """Structured outcome returned by a PtcExecutor provider."""
@@ -91,7 +94,7 @@ class PtcExecutionResult:
     truncated: bool
     tool_calls_executed: int
     exit_code: int
-    enforcement: Literal["full", "partial", "restricted_subprocess", "container_shell"]
+    enforcement: PtcEnforcement
     timed_out: bool = False
     error_type: str | None = None
 
@@ -401,7 +404,7 @@ def _parse_runner_output(
     stderr: str,
     exit_code: int,
     *,
-    enforcement: Literal["full", "partial", "container_shell"],
+    enforcement: PtcEnforcement,
     max_output_chars: int,
 ) -> PtcExecutionResult:
     for line in reversed(stdout.splitlines()):

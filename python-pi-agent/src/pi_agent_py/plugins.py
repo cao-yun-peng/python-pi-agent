@@ -8,7 +8,8 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Protocol
+from functools import partial
+from typing import Protocol, TypeVar
 from uuid import uuid4
 
 from .domain import (
@@ -602,24 +603,22 @@ class PluginHost:
                 session_factories=staged.session_factories,
                 middleware=staged.middleware,
             )
-            for item in state.middleware:
-                item.handle._rebind(lambda item=item: _remove_identity(self._middleware, item))
-                self._middleware.append(item)
-            for item in state.tools:
-                item.handle._rebind(lambda item=item: self._remove_tool(item))
-                self._tools.append(item)
-            for item in state.hooks:
-                item.order = self._next_order
+            for middleware in state.middleware:
+                middleware.handle._rebind(partial(_remove_identity, self._middleware, middleware))
+                self._middleware.append(middleware)
+            for tool in state.tools:
+                tool.handle._rebind(partial(self._remove_tool, tool))
+                self._tools.append(tool)
+            for hook in state.hooks:
+                hook.order = self._next_order
                 self._next_order += 1
-                item.handle._rebind(lambda item=item: self._remove_hook(item))
-                self._hooks.append(item)
-            for item in state.session_factories:
-                item.order = self._next_order
+                hook.handle._rebind(partial(self._remove_hook, hook))
+                self._hooks.append(hook)
+            for session_factory in state.session_factories:
+                session_factory.order = self._next_order
                 self._next_order += 1
-                item.handle._rebind(
-                    lambda item=item: self._remove_session_factory(item)
-                )
-                self._session_factories.append(item)
+                session_factory.handle._rebind(partial(self._remove_session_factory, session_factory))
+                self._session_factories.append(session_factory)
             self._plugins[name] = state
             self._emit("plugin_loaded", plugin_name=name)
             return PluginHandle(self, name)
@@ -713,14 +712,14 @@ class PluginHost:
             state = self._plugins.pop(name, None)
             if state is None:
                 return
-            for item in state.tools:
-                item.handle.unregister()
-            for item in state.middleware:
-                item.handle.unregister()
-            for item in state.hooks:
-                item.handle.unregister()
-            for item in state.session_factories:
-                item.handle.unregister()
+            for tool in state.tools:
+                tool.handle.unregister()
+            for middleware in state.middleware:
+                middleware.handle.unregister()
+            for hook in state.hooks:
+                hook.handle.unregister()
+            for factory in state.session_factories:
+                factory.handle.unregister()
 
         cleanup_errors = await _run_cleanups(state.cleanups)
         self._emit(
@@ -965,7 +964,10 @@ async def _close_session_plugins(
     return errors
 
 
-def _remove_identity(items: list[object], target: object) -> None:
+_Registration = TypeVar("_Registration")
+
+
+def _remove_identity(items: list[_Registration], target: _Registration) -> None:
     for index, item in enumerate(items):
         if item is target:
             items.pop(index)

@@ -8,7 +8,7 @@ items are therefore preserved as opaque provider state for the next turn.
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from types import TracebackType
@@ -456,15 +456,15 @@ async def _http_error(response: httpx.Response) -> ProviderError:
 
 def _stream_error(payload: JSONObject) -> str:
     error = payload.get("error")
-    if isinstance(error, dict) and isinstance(error.get("message"), str):
-        return error["message"][:500]
-    if isinstance(payload.get("message"), str):
-        return cast(str, payload["message"])[:500]
+    if isinstance(error, dict) and isinstance(message := error.get("message"), str):
+        return message[:500]
+    if isinstance(message := payload.get("message"), str):
+        return message[:500]
     response = payload.get("response")
     if isinstance(response, dict):
         nested = response.get("error")
-        if isinstance(nested, dict) and isinstance(nested.get("message"), str):
-            return nested["message"][:500]
+        if isinstance(nested, dict) and isinstance(message := nested.get("message"), str):
+            return message[:500]
     return "unrecognized stream error"
 
 
@@ -472,11 +472,11 @@ def _required_object(values: JSONObject, key: str, context: str) -> JSONObject:
     value = values.get(key)
     if not isinstance(value, dict):
         _fail(f"{context}.{key} must be an object")
-    return cast(JSONObject, value)
+    return value
 
 
 def _required_string(
-    values: dict[object, object],
+    values: Mapping[str, object],
     key: str,
     context: str,
     *,

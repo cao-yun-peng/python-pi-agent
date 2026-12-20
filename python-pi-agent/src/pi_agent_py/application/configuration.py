@@ -313,11 +313,11 @@ class ProviderResilienceSettings:
     def __post_init__(self) -> None:
         if type(self.enabled) is not bool:
             raise ConfigurationError("resilience.enabled must be a boolean")
-        for name, value in (
+        for name, count in (
             ("max_attempts_per_provider", self.max_attempts_per_provider),
             ("max_total_attempts", self.max_total_attempts),
         ):
-            if type(value) is not int or value <= 0:
+            if type(count) is not int or count <= 0:
                 raise ConfigurationError(f"resilience.{name} must be a positive integer")
         for name, value, allow_zero in (
             ("max_elapsed_seconds", self.max_elapsed_seconds, False),
@@ -624,7 +624,7 @@ def _parse_qianwen_settings(values: Mapping[str, object]) -> QianwenSettings:
 
 
 def _parse_deepseek_settings(values: Mapping[str, object]) -> DeepSeekSettings:
-    options: dict[object, object] = dict(values)
+    options: dict[object, object] = {key: value for key, value in values.items()}
     _reject_unknown_keys(options, _DEEPSEEK_KEYS, context="DeepSeek provider")
     return DeepSeekSettings(
         api_key_env=_env_name(
@@ -653,7 +653,7 @@ def _parse_deepseek_settings(values: Mapping[str, object]) -> DeepSeekSettings:
 
 
 def _parse_kimi_settings(values: Mapping[str, object]) -> KimiSettings:
-    options: dict[object, object] = dict(values)
+    options: dict[object, object] = {key: value for key, value in values.items()}
     _reject_unknown_keys(options, _KIMI_KEYS, context="Kimi provider")
     return KimiSettings(
         api_key_env=_env_name(options, "api_key_env", KIMI_DEFAULT_API_KEY_ENV),
@@ -681,7 +681,7 @@ def _parse_kimi_settings(values: Mapping[str, object]) -> KimiSettings:
 
 
 def _parse_glm_settings(values: Mapping[str, object]) -> GLMSettings:
-    options: dict[object, object] = dict(values)
+    options: dict[object, object] = {key: value for key, value in values.items()}
     _reject_unknown_keys(options, _GLM_KEYS, context="GLM provider")
     return GLMSettings(
         api_key_env=_env_name(options, "api_key_env", GLM_DEFAULT_API_KEY_ENV),
@@ -706,7 +706,7 @@ def _parse_glm_settings(values: Mapping[str, object]) -> GLMSettings:
 
 
 def _parse_timicc_settings(values: Mapping[str, object]) -> TimiccSettings:
-    options: dict[object, object] = dict(values)
+    options: dict[object, object] = {key: value for key, value in values.items()}
     _reject_unknown_keys(options, _TIMICC_KEYS, context="TiMi provider")
     return TimiccSettings(
         api_key_env=_env_name(

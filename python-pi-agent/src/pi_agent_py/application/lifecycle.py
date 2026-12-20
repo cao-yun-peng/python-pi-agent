@@ -6,7 +6,7 @@ import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Generic, Literal, TypeVar
+from typing import Generic, Literal, TypeVar, cast
 
 from ..errors import RuntimeCloseError, RuntimeStateError
 
@@ -109,8 +109,8 @@ class LifecycleScope:
 def _infer_cleanup(value: object) -> Cleanup | None:
     async_close = getattr(value, "aclose", None)
     if callable(async_close):
-        return async_close
+        return cast(Cleanup, async_close)
     close = getattr(value, "close", None)
     if callable(close):
-        return close
+        return cast(Cleanup, close)
     return None

@@ -57,6 +57,7 @@ class PtcOfflineTests(unittest.IsolatedAsyncioTestCase):
             limits=PtcLimits(timeout_seconds=0.15),
         )
         self.assertTrue(timed.timed_out)
+        self.assertEqual(timed.enforcement, "restricted_subprocess")
         self.assertEqual(timed.exit_code, 124)
 
         bounded = await executor.execute(
@@ -64,6 +65,7 @@ class PtcOfflineTests(unittest.IsolatedAsyncioTestCase):
             limits=PtcLimits(max_output_chars=40),
         )
         self.assertTrue(bounded.truncated)
+        self.assertEqual(bounded.enforcement, "restricted_subprocess")
         self.assertLessEqual(len(bounded.output), 40)
 
     async def test_container_grep_skips_symlinks_that_resolve_outside_workspace(self):
