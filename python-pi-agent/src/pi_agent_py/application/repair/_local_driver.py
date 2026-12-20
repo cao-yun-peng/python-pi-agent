@@ -5,20 +5,46 @@ import json
 import os
 from pathlib import Path
 import sys
+from types import TracebackType
 import unittest
+
+_ExcInfo = (
+    tuple[type[BaseException], BaseException, TracebackType]
+    | tuple[None, None, None]
+)
+
+
+class _RecordingResult(unittest.TextTestResult):
+    recorded_failures: list[list[str]]
+
+    def startTestRun(self) -> None:
+        super().startTestRun()
+        self.recorded_failures = []
+
+    def addError(self, test: unittest.TestCase, err: _ExcInfo) -> None:
+        super().addError(test, err)
+        if err[0] is not None:
+            self.recorded_failures.append([test.id(), err[0].__name__])
+
+    def addFailure(self, test: unittest.TestCase, err: _ExcInfo) -> None:
+        super().addFailure(test, err)
+        if err[0] is not None:
+            self.recorded_failures.append([test.id(), err[0].__name__])
+
+
+class _RecordingRunner(unittest.TextTestRunner):
+    def _makeResult(self) -> _RecordingResult:
+        return _RecordingResult(self.stream, self.descriptions, self.verbosity)
 
 
 def run_unittest(pattern: str) -> int:
     suite = unittest.defaultTestLoader.discover("tests", pattern=pattern)
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
-    failed = [
-        [case.id(), trace.strip().splitlines()[-1].split(":", 1)[0]]
-        for case, trace in result.failures + result.errors
-    ]
+    result = _RecordingRunner(verbosity=2).run(suite)
+    assert isinstance(result, _RecordingResult)
     payload = {
         "ran": result.testsRun,
         "skipped": len(result.skipped),
-        "failures": failed,
+        "failures": result.recorded_failures,
         "invalid": bool(result.expectedFailures or result.unexpectedSuccesses),
     }
     Path("result.json").write_text(json.dumps(payload), encoding="utf-8")

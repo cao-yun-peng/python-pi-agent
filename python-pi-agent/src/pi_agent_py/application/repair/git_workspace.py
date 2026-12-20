@@ -91,9 +91,18 @@ class ParserWorkspace:
             data = await _git(self.root, "show", f"{self.base_commit}:{name}")
             dest.write_bytes(data.encode("utf-8"))
         if patch:
-            await _git(
-                root, "apply", "--whitespace=nowarn", "-", stdin=patch.encode("utf-8")
-            )
+            try:
+                await _git(
+                    root,
+                    "apply",
+                    "--whitespace=nowarn",
+                    "-",
+                    stdin=patch.encode("utf-8"),
+                )
+            except OSError as exc:
+                if "fixture git apply " in str(exc):
+                    raise ValueError("patch does not apply cleanly") from exc
+                raise
 
     def _read(self, name: str) -> bytes:
         if name != self.source and not (self.expose_tests and name in self.suite):
