@@ -7,7 +7,9 @@
 | 版本 | `0.8.0`，0.x 期间稳定入口为 `pi_agent_py.api` |
 | 环境 | Python 3.11 / 3.12 / 3.13，Windows 与 Linux |
 | 验证 | 900+ 个离线测试（集成用例默认跳过）、Ruff、strict mypy；默认不联网、不产生 API 费用 |
-| 材料 | 67 章教程 · 71 个离线示例 · 68 个 ADR |
+| 材料 | 68 章教程 · 72 个示例 · 69 个 ADR |
+
+[项目首页与实验结论](../README.md) · [V10 写前审批与冻结回放](evaluation/domains/tau2_retail/PREWRITE.zh.md)
 
 ## 30 秒跑通
 
@@ -83,7 +85,7 @@ live    run_settled
 - **扩展**：事务化 PluginHost、Session 级插件租约、两阶段 Middleware、类型化 `@tool` 装饰器、MCP stdio / HTTP。
 - **观测**：run 级事件订阅、脱敏与隔离 sink、可选 OpenTelemetry、缓存感知双口径计费、基于 Durable Log 的离线停滞/死循环检测与会话级熔断 Hook。
 - **效率与监督**：缓存经济学动态掩码、状态感知分段压缩、受限只读批量脚本工具（PTC）、独立只读质检 Agent（Fresh-Context Verifier · Default-FAIL）与产物落盘式 Subagent。
-- **跨域评测**：除编码 SWE-bench 消融外，已通过 `pi_agent_py.api` 零内部耦合接入零售售后域（自建 20 题 + 官方 Sierra `tau2-bench` 114 题）。
+- **跨域评测**：通过 `pi_agent_py.api` 接入编码与零售场景，支持 SWE-bench 补丁验收、自建 20 题零售任务和基于 Sierra τ²-bench 的 114 题本地修订集。
 - **可选分布式切片**：PostgreSQL 会话/执行存储、Redis 租约与心跳、受监督恢复 Worker（需显式接线，不承诺生产 HA）。
 
 <details>
