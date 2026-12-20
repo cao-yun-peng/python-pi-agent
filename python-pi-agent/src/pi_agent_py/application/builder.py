@@ -21,7 +21,7 @@ from .configuration import (
     LoadedAppConfig,
     ProviderResilienceSettings,
 )
-from ..domain import Message, NextTurnContext
+from ..domain import Message, NextTurnContext, StructuredOutputSpec
 from ..errors import ConfigurationError, RuntimeBuildError, RuntimeCloseError
 from .lifecycle import Cleanup, LifecycleScope, ManagedResource, ResourceOwnership
 from ..providers.runtime import (
@@ -98,6 +98,7 @@ class AgentRuntimeBuilder:
         self._compaction_policy: CompactionPolicy | None = None
         self._compaction_strategy: CompactionStrategy | None = None
         self._next_turn_hook: NextTurnHook | None = None
+        self._structured_output: StructuredOutputSpec | None | object = _UNSET
         self._system_prompt: str | None | object = _UNSET
         self._max_model_requests: int | None = None
         self._max_concurrent_tool_calls: int | None = None
@@ -305,6 +306,11 @@ class AgentRuntimeBuilder:
 
     def with_next_turn_hook(self, hook: NextTurnHook) -> AgentRuntimeBuilder:
         self._next_turn_hook = hook
+        return self
+
+    def with_structured_output(self, spec: StructuredOutputSpec | None) -> AgentRuntimeBuilder:
+        """Request provider-native output on agent turns. None clears a profile default."""
+        self._structured_output = spec
         return self
 
     def with_system_prompt(self, prompt: str | None) -> AgentRuntimeBuilder:
@@ -530,6 +536,8 @@ class AgentRuntimeBuilder:
             next_turn_hook_factory=_override_factory(
                 self._next_turn_hook, profile.next_turn_hook_factory
             ),
+            structured_output=(profile.structured_output if self._structured_output is _UNSET
+                               else cast(StructuredOutputSpec | None, self._structured_output)),
             system_prompt=(
                 profile.system_prompt
                 if self._system_prompt is _UNSET

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+import json
+import re
 from math import isfinite
 from pathlib import PurePosixPath
 from time import time
@@ -588,16 +590,20 @@ class SandboxProcessResult:
 
 @dataclass(frozen=True, slots=True)
 class ApprovalDecision:
-    """The result returned by an ApprovalPolicy."""
+    """Only an explicit denial_message is safe to return to the model. Reason is diagnostic."""
 
     approved: bool
     reason: str | None = None
+    denial_message: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.approved) is not bool:
             raise TypeError("approved must be a boolean")
         if self.reason is not None and not isinstance(self.reason, str):
             raise TypeError("approval reason must be a string or None")
+        if self.denial_message is not None:
+            if self.approved or not isinstance(self.denial_message, str) or not self.denial_message.strip():
+                raise ValueError("denial_message requires a denied decision and a nonempty message")
 
 
 @dataclass(frozen=True, slots=True)
@@ -640,6 +646,32 @@ class ToolResultContext:
     turn_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class StructuredOutputSpec:
+    """Native JSON object by default, or a named strict schema. Snapshot all nested input."""
+    name: str | None
+    schema_json: str | None = field(repr=False)
+
+    def __init__(self, *, name: str | None = None, schema: JSONObject | None = None) -> None:
+        if (schema is None) != (name is None):
+            raise ValueError("supply both schema and name, or neither")
+        if name is not None and (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)):
+            raise ValueError("invalid schema name")
+        if schema is not None and (not isinstance(schema, dict) or schema.get("type") != "object"):
+            raise ValueError("structured output requires an object schema")
+        encoded = json.dumps(schema, allow_nan=False, ensure_ascii=False) if schema is not None else None
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "schema_json", encoded)
+
+    @property
+    def mode(self) -> Literal["json_object", "json_schema"]:
+        return "json_schema" if self.schema_json is not None else "json_object"
+
+    @property
+    def schema(self) -> JSONObject | None:
+        return json.loads(self.schema_json) if self.schema_json is not None else None
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderRequestContext:
     """Immutable identity envelope for one logical model-provider request."""
@@ -654,6 +686,7 @@ class ProviderRequestContext:
     turn_id: str | None = None
     parent_request_id: str | None = None
     cause_event_id: str | None = None
+    structured_output: StructuredOutputSpec | None = None
 
     def __post_init__(self) -> None:
         for name, value in (

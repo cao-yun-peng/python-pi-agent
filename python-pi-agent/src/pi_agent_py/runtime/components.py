@@ -9,7 +9,7 @@ from typing import Self, TypedDict, Unpack
 
 from ..context.strategies import FullHistoryContextStrategy
 from ..errors import ConfigurationError
-from ..domain import SystemPromptSpec, ToolDefinition
+from ..domain import StructuredOutputSpec, SystemPromptSpec, ToolDefinition
 from ..ports import (
     ApprovalPolicy,
     CompactionPolicy,
@@ -57,6 +57,7 @@ class _ComponentChanges(TypedDict, total=False):
     prompt_spec: SystemPromptSpec | None
     max_model_requests: int
     max_concurrent_tool_calls: int
+    structured_output: StructuredOutputSpec | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,8 +77,14 @@ class AgentComponents:
     schema_validator: SchemaValidator = field(default_factory=SubsetSchemaValidator)
     prompt_spec: SystemPromptSpec | None = None
     max_concurrent_tool_calls: int = 1
+    structured_output: StructuredOutputSpec | None = None
 
     def __post_init__(self) -> None:
+        if self.structured_output is not None:
+            if not isinstance(self.structured_output, StructuredOutputSpec):
+                raise ConfigurationError("invalid structured_output")
+            if self.structured_output.mode not in getattr(self.provider, "output_modes", ()):
+                raise ConfigurationError(f"provider does not support {self.structured_output.mode}")
         if self.prompt_spec is not None:
             if not isinstance(self.prompt_spec, SystemPromptSpec):
                 raise ConfigurationError("prompt_spec must be SystemPromptSpec")

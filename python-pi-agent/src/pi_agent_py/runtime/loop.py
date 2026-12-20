@@ -335,6 +335,7 @@ class Agent:
             request_id=uuid4().hex,
             attempt_id=uuid4().hex,
             purpose="agent_turn",
+            structured_output=self._components.structured_output,
             request_number=request_number,
             session_id=self._session_id,
             run_id=self._active_run_id,

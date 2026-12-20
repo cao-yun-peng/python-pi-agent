@@ -181,7 +181,7 @@ class ToolCallExecutor:
                 return RejectedToolCall(
                     call,
                     ToolOutput(
-                        content="Tool call was denied by the approval policy.",
+                        content=decision.denial_message or "Tool call was denied by the approval policy.",
                         is_error=True,
                     ),
                 )

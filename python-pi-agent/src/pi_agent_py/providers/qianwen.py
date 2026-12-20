@@ -110,6 +110,8 @@ class QianwenConfig:
 class QianwenProvider:
     """Implement ModelProvider with explicit HTTP client ownership."""
 
+    output_modes = frozenset({"json_object", "json_schema"})
+
     def __init__(
         self, config: QianwenConfig, *, client: httpx.AsyncClient | None = None
     ) -> None:
@@ -143,12 +145,17 @@ class QianwenProvider:
         *,
         context: ProviderRequestContext,
     ) -> AsyncIterator[ModelStreamEvent]:
-        del context
         if self._closed:
             raise ProviderError("Qianwen provider is closed")
         if not messages:
             raise ProviderError("Qianwen requires at least one message")
         payload = self._build_payload(messages, tools)
+        spec = context.structured_output
+        if spec is not None:
+            response_format: dict[str, object] = {"type": spec.mode}
+            if spec.mode == "json_schema":
+                response_format["json_schema"] = {"name": spec.name, "strict": True, "schema": spec.schema}
+            payload["response_format"] = response_format
         try:
             async with self._client.stream(
                 "POST",

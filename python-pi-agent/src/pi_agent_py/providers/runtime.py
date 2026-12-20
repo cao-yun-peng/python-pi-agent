@@ -160,6 +160,10 @@ class DirectModelRuntime:
     def event_sink_failures(self) -> tuple[EventSinkFailure, ...]:
         return self._event_sink.failures
 
+    @property
+    def output_modes(self) -> frozenset[str]:
+        return frozenset(getattr(self._provider, "output_modes", ()))
+
     async def stream(
         self,
         messages: Sequence[Message],
@@ -284,6 +288,11 @@ class ResilientModelRuntime:
         self._clock = clock
         self._dispatch_hook: _ports.ModelDispatchHook | None = None
         self._delegated_dispatch: frozenset[str] = frozenset()
+
+    @property
+    def output_modes(self) -> frozenset[str]:
+        modes = (frozenset(getattr(c.provider, "output_modes", ())) for c in self._candidates)
+        return frozenset.intersection(*modes)
 
     def bind_dispatch(self, hook: _ports.ModelDispatchHook) -> ResilientModelRuntime:
         from .dispatch import bind_model_dispatch

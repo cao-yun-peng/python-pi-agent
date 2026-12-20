@@ -34,6 +34,10 @@ class RecordingModelProvider:
         from .dispatch import bind_model_dispatch
         return RecordingModelProvider(bind_model_dispatch(self._provider, hook), self._store, self._target)
 
+    @property
+    def output_modes(self) -> frozenset[str]:
+        return frozenset(getattr(self._provider, "output_modes", ()))
+
     async def stream(
         self, messages: Sequence[Message], tools: Sequence[ToolDefinition] = (),
         *, context: ProviderRequestContext,

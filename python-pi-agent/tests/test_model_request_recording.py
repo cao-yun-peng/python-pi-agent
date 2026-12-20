@@ -47,6 +47,15 @@ def sample_request():
 
 
 class RequestValueTests(unittest.TestCase):
+    def test_structured_request_roundtrip_and_capability(self):
+        from pi_agent_py.api import ConfigurationError, StructuredOutputSpec
+        req = sample_request()
+        spec = StructuredOutputSpec(name="review", schema={"type": "object"})
+        updated = replace(req, context=replace(req.context, structured_output=spec))
+        self.assertEqual(storage._decode(storage._encode(updated)), updated)
+        with self.assertRaises(ConfigurationError):
+            AgentComponents(provider=object(), structured_output=spec)
+
     def test_v2_preserves_tool_rules_and_v1_restores_empty_rules(self):
         original = sample_request()
         request = replace(original, tools=(replace(original.tools[0], prompt_guidelines=("Use echo.",)),))
@@ -101,6 +110,20 @@ class RequestValueTests(unittest.TestCase):
 
 
 class RequestRecordingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_native_output_through_builder_and_recording(self):
+        from pi_agent_py.api import StructuredOutputSpec
+        spec = StructuredOutputSpec(name="demo", schema={"type": "object"})
+        fake = FakeProvider([[TextDelta("{}"), Finish("stop")]])
+        saved = InMemoryModelRequestStore()
+        provider = RecordingModelProvider(fake, saved, ModelRequestTarget("fake", "demo", {}))
+        runtime = await AgentRuntimeBuilder().with_provider(provider).with_structured_output(spec).build()
+        async with runtime:
+            await runtime.run("demo", "Return JSON")
+        record, = await saved.read_requests("demo")
+        self.assertEqual(record.context.structured_output, spec)
+        self.assertEqual(fake.request_contexts[0].structured_output, spec)
+
+
     async def test_builder_uses_recording_provider_through_the_public_facade(self):
         saved, raw = InMemoryModelRequestStore(), FakeProvider([[TextDelta("done"), Finish()]])
         target = sample_request().target

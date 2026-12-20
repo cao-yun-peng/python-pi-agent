@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import TypeAlias, Literal
+from typing import TypeAlias, Literal, cast
 
 from .domain import (
     Message,
@@ -54,7 +54,6 @@ class InMemoryWorkspaceFiles:
 
     async def query(self, request: WorkspaceQueryRequest) -> WorkspaceQueryResult:
         from dataclasses import asdict
-        from typing import cast
         catalog = dict(self._files)
         if request.operation != "grep" and request.path in catalog:
             raise WorkspaceFileError("not_file")
@@ -95,7 +94,7 @@ class InMemoryWorkspaceFiles:
             except OperationError as error:
                 raise WorkspaceFileError(error.code) from error
             self._files[path] = data
-            return WorkspaceMutationResult(path, str(result["version"]), int(result["bytes_written"]),
+            return WorkspaceMutationResult(path, str(result["version"]), int(cast(int, result["bytes_written"])),
                 bool(result["created"]), str(result["diff"]), bool(result["diff_truncated"]))
 
     async def read_text(self, request: WorkspaceReadRequest) -> WorkspaceReadResult:
@@ -108,6 +107,8 @@ class InMemoryWorkspaceFiles:
 
 class FakeProvider:
     """Replays one deterministic script for each model request."""
+
+    output_modes = frozenset({"json_object", "json_schema"})
 
     def __init__(self, responses: Iterable[Iterable[FakeStep]]) -> None:
         self._responses = deque(tuple(response) for response in responses)

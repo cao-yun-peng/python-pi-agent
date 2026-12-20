@@ -20,6 +20,10 @@ class _DispatchProvider:
     def __init__(self, provider: ModelProvider, hook: ModelDispatchHook) -> None:
         self._provider, self._hook = provider, hook
 
+    @property
+    def output_modes(self) -> frozenset[str]:
+        return frozenset(getattr(self._provider, "output_modes", ()))
+
     async def stream(
         self,
         messages: Sequence[Message],

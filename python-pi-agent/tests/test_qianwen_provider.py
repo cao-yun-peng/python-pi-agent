@@ -126,6 +126,31 @@ class QianwenProviderTests(unittest.IsolatedAsyncioTestCase):
             QianwenConfig(api_key="test-key", **settings), client=client
         )
 
+    async def test_native_output_is_per_request_and_preserves_streaming(self):
+        from dataclasses import replace
+        from pi_agent_py.api import StructuredOutputSpec
+        sent = []
+
+        def handle(request):
+            sent.append(json.loads(request.content))
+            return sse(chunk({"content": "{}"}), chunk(finish="stop"))
+
+        provider = self.provider(handle)
+        schema = {"type": "object", "properties": {}, "additionalProperties": False}
+        spec = StructuredOutputSpec(name="review", schema=schema)
+        schema.clear()
+        for output in (spec, StructuredOutputSpec(), None):
+            context = replace(CONTEXT, structured_output=output)
+            events = [ev async for ev in provider.stream([Message("user", "Return JSON")], context=context)]
+            self.assertTrue(events)
+        self.assertEqual(sent[0]["response_format"], {"type": "json_schema", "json_schema": {
+            "name": "review", "strict": True, "schema": spec.schema}})
+        self.assertTrue(sent[0]["stream"])
+        self.assertEqual(sent[1]["response_format"], {"type": "json_object"})
+        self.assertNotIn("response_format", sent[2])
+        with self.assertRaises(ValueError):
+            StructuredOutputSpec(name="bad name", schema={"type": "object"})
+
     async def test_default_catalog_yaml_builder_tool_roundtrip_and_cleanup(
         self,
     ) -> None:

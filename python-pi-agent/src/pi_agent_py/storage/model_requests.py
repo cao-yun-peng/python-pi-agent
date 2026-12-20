@@ -16,7 +16,7 @@ from typing import NoReturn, ParamSpec, TypeVar, cast
 
 from ..domain import (
     JSONValue, ModelRequestTarget, ProviderRequestContext, ProviderRequestPurpose,
-    RecordedModelRequest, ToolDefinition, ToolSideEffects,
+    RecordedModelRequest, StructuredOutputSpec, ToolDefinition, ToolSideEffects,
 )
 from ..errors import (
     SessionConflictError, SessionReplayError, SessionStorageError, SessionValidationError,
@@ -152,11 +152,14 @@ def _publish(root: Path, filename: str, encoded: bytes) -> None:
 
 
 def _encode(request: RecordedModelRequest) -> bytes:
+    context = asdict(request.context)
+    if request.context.structured_output is None:
+        del context["structured_output"]
     record = {
-        "schema_version": 2,
+        "schema_version": 3 if request.context.structured_output else 2,
         # Reuse the Session codec's explicit v6 message fields, including opaque state.
         "message_schema_version": 6,
-        "context": asdict(request.context),
+        "context": context,
         "target": {
             "provider": request.target.provider, "model": request.target.model,
             "parameters": dict(request.target.parameters),
@@ -222,14 +225,25 @@ def _decode(encoded: bytes) -> RecordedModelRequest:
         record = _require_object(raw, "request")
         _require_exact_keys(record, _REQUEST_KEYS, "request")
         version = _require_int(record["schema_version"], "schema_version")
-        if version not in (1, 2):
+        if version not in (1, 2, 3):
             raise ValueError("unsupported request schema version")
         if _require_int(record["message_schema_version"], "message_schema_version") != 6:
             raise ValueError("unsupported request message version")
         raw_context = _require_object(record["context"], "context")
-        _require_exact_keys(raw_context, _CONTEXT_KEYS, "context")
+        _require_exact_keys(raw_context, _CONTEXT_KEYS | ({"structured_output"} if version == 3 else set()), "context")
+        spec = None
+        if version == 3:
+            output = _require_object(raw_context["structured_output"], "structured_output")
+            _require_exact_keys(output, {"name", "schema_json"}, "structured_output")
+            encoded_schema = _require_optional_string(output["schema_json"], "schema_json")
+            schema = None if encoded_schema is None else json.loads(encoded_schema, object_pairs_hook=_object,
+                                                                    parse_constant=_constant)
+            if encoded_schema is not None and not isinstance(schema, dict):
+                raise ValueError("invalid output schema")
+            spec = StructuredOutputSpec(name=_require_optional_string(output["name"], "name"), schema=schema)
         purpose = _require_string(raw_context["purpose"], "purpose")
         context = ProviderRequestContext(
+            structured_output=spec,
             request_id=_require_string(raw_context["request_id"], "request_id"),
             attempt_id=_require_string(raw_context["attempt_id"], "attempt_id"),
             purpose=cast(ProviderRequestPurpose, purpose),
@@ -264,7 +278,7 @@ def _decode(encoded: bytes) -> RecordedModelRequest:
 
 
 def _decode_tool(record: dict[str, object], *, version: int) -> ToolDefinition:
-    _require_exact_keys(record, _TOOL_KEYS | ({"prompt_guidelines"} if version == 2 else set()), "tool")
+    _require_exact_keys(record, _TOOL_KEYS | ({"prompt_guidelines"} if version >= 2 else set()), "tool")
     effects = _require_string(record["side_effects"], "side_effects")
     if effects not in {"none", "read", "write", "external"}:
         raise ValueError("unsupported tool side effects")
@@ -286,5 +300,5 @@ def _decode_tool(record: dict[str, object], *, version: int) -> ToolDefinition:
         prompt_guidelines=tuple(
             _require_string(rule, "prompt guideline")
             for rule in _require_array(record["prompt_guidelines"], "prompt_guidelines")
-        ) if version == 2 else (),
+        ) if version >= 2 else (),
     )

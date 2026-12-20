@@ -26,7 +26,7 @@ from ..tools.policy.approval import DenyByDefaultApprovalPolicy
 from ..tools.policy.gates import DeclaredSideEffectGate
 from ..runtime.middleware import Middleware
 from ..tools.policy.schema import SubsetSchemaValidator
-from ..domain import SystemPromptSpec
+from ..domain import StructuredOutputSpec, SystemPromptSpec
 from ..errors import ConfigurationError
 from .prompts import CODING_PROMPT
 
@@ -57,6 +57,7 @@ class AgentProfile:
     schema_validator_factory: Callable[[], SchemaValidator] | None = None
     prompt_spec: SystemPromptSpec | None = None
     max_concurrent_tool_calls: int = 1
+    structured_output: StructuredOutputSpec | None = None
 
     def __post_init__(self) -> None:
         if self.prompt_spec is not None:
@@ -111,6 +112,7 @@ class AgentProfile:
             compaction=compaction,
             next_turn_hook=hook() if hook is not None else None,
             system_prompt=self.system_prompt,
+            structured_output=self.structured_output,
             prompt_spec=self.prompt_spec,
             max_model_requests=self.max_model_requests,
             max_concurrent_tool_calls=self.max_concurrent_tool_calls,
