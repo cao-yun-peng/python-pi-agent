@@ -11,6 +11,8 @@
 
 [项目首页与实验结论](../README.md) · [V10 写前审批与冻结回放](evaluation/domains/tau2_retail/PREWRITE.zh.md)
 
+安装后运行 `pi-agent-py repair demo`，可离线演示真实 Git 修改、质检返工和独立验收。详见[Repair CLI 与离线报告](tutorials/74-repair-cli.md)。
+
 ## 30 秒跑通
 
 Windows PowerShell，在仓库根目录执行：

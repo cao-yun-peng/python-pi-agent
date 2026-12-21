@@ -1,5 +1,6 @@
 """Run-owned files. Required inputs fail closed, reporting errors stay separate."""
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 import json
 from pathlib import Path
@@ -21,6 +22,8 @@ class RepairArtifacts:
     root: Path
     ticket: RepairTicket
     run_id: str
+    progress: Callable[[RunEvent], None] | None = None
+    usage_summary: Callable[[], dict[str, object]] | None = None
     grade: TestEvidence | None = None
     report_errors: list[str] = field(default_factory=list)
 
@@ -41,6 +44,9 @@ class RepairArtifacts:
                 "ticket_id": ticket.ticket_id,
                 "run_id": run_id,
                 "base_commit": ticket.base_commit,
+                "profile": ticket.acceptance_profile,
+                "problem": ticket.problem,
+                "criteria": ticket.criteria,
             },
         )
         return cls(root, ticket, run_id)
@@ -104,6 +110,7 @@ class RepairArtifacts:
         self.report(
             "usage.json",
             {
+                **(self.usage_summary() if self.usage_summary else {}),
                 "model_requests": used,
                 "max_model_requests": self.ticket.max_model_requests,
             },

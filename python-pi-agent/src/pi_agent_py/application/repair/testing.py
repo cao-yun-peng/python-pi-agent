@@ -11,7 +11,7 @@ from time import monotonic
 from typing import Literal
 
 from ...errors import SandboxUnavailableError
-from ..evaluation.docker import run_command
+from ..evaluation.docker import CommandResult, run_command
 from .contracts import (
     PARSER_V1,
     AcceptanceProfile,
@@ -185,6 +185,29 @@ class LocalPythonTestRunner:
     def _expected_suite(self, phase: Phase) -> str:
         return self.suite_sha256
 
+    async def _execute_suite(
+        self, root: Path, profile: AcceptanceProfile, phase: Phase
+    ) -> CommandResult:
+        tmp = str(root)
+        env = minimal_environment()
+        env.update(TEMP=tmp, TMP=tmp, TMPDIR=tmp, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+        driver = Path(__file__).resolve().with_name("_local_driver.py")
+        return await run_command(
+            (
+                sys.executable,
+                "-I",
+                "-B",
+                "-X",
+                "utf8",
+                str(driver),
+                str(root),
+                self.framework,
+                self.profile.target if phase == "reproduce" else "",
+            ),
+            self.timeout,
+            env=env,
+        )
+
     async def _run(
         self, ticket: RepairTicket, patch: PatchCandidate, phase: Phase
     ) -> TestEvidence:
@@ -224,26 +247,7 @@ class LocalPythonTestRunner:
                     self.suite_sha256 = suite
                 if suite != self._expected_suite(phase):
                     raise ValueError("changed suite")
-                env = minimal_environment()
-                env.update(
-                    TEMP=tmp, TMP=tmp, TMPDIR=tmp, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"
-                )
-                driver = Path(__file__).resolve().with_name("_local_driver.py")
-                result = await run_command(
-                    (
-                        sys.executable,
-                        "-I",
-                        "-B",
-                        "-X",
-                        "utf8",
-                        str(driver),
-                        str(root),
-                        self.framework,
-                        self.profile.target if phase == "reproduce" else "",
-                    ),
-                    self.timeout,
-                    env=env,
-                )
+                result = await self._execute_suite(root, profile, phase)
                 raw = result.stdout + "\n" + result.stderr
                 code = result.code
                 if result.truncated or _suite_hash(root, profile) != suite:

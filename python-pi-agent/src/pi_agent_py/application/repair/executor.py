@@ -10,6 +10,8 @@ from typing import Protocol
 
 from ...domain import ProviderRequestContext
 from ...errors import AgentLoopLimitError
+from ...observability.events import EventRedactionPolicy
+from ...observability.inspection import build_trajectory_inspection
 from ...ports import ModelProvider
 from ...providers.dispatch import bind_model_dispatch
 from ...runtime.components import AgentComponents
@@ -95,15 +97,26 @@ class SessionRepairExecutor:
         budget: RepairBudgetTracker,
     ) -> AsyncIterator["SessionRepairExecutor"]:
         """Own one builder session across every revision of this ticket."""
+        store = InMemorySessionStore()
+        session_id = "builder-" + budget.ticket.ticket_id
         session = AgentSession(
-            "builder-" + budget.ticket.ticket_id,
-            InMemorySessionStore(),
+            session_id,
+            store,
             budget.bind_builder(components),
         )
         try:
             yield cls(session, workspace, output)
         finally:
             await session.close()
+            if isinstance(output, RepairArtifacts):
+                events = await store.read_events(session_id)
+                try:
+                    projection = build_trajectory_inspection(
+                        session_id, events, redaction=EventRedactionPolicy()
+                    )
+                    output.report("final/trajectory.json", projection.to_dict())
+                except Exception as exc:
+                    output.report_errors.append(f"trajectory: {type(exc).__name__}")
 
     async def repair(self, prompt: str) -> str:
         self.attempt += 1

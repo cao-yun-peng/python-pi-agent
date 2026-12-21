@@ -1,5 +1,7 @@
 # Knowledge Map
 
+P0.6 见[工单解析](../src/pi_agent_py/application/repair/config.py)、[离线报告](../src/pi_agent_py/application/repair/reporting.py)和[命令演示](../tutorials/74-repair-cli.md)。掌握标准是能解释未知费用、复建报告并区分质检失败和测试失败。已核对离线 CLI 与重建摘要，真实服务和安全专项待验证。
+
 P0.5 见[判分器](../src/pi_agent_py/application/repair/grading.py)、[产物管理](../src/pi_agent_py/application/repair/artifacts.py)和[第 73 章](../tutorials/73-independent-grade.md)。掌握标准是解释 T20、隐藏用例拒绝、Docker 故障和报告丢失的区别。已运行本地示例，专项测试和官方判分待验证。
 
 P0.4 见[适配器](../src/pi_agent_py/application/repair/review.py)和[离线演示](../tutorials/72-fresh-repair.md)。掌握标准是能按补丁摘要关联测试与质检，区分可返工缺陷、质检故障及全局预算耗尽。演示已覆盖双轮修改，专项测试由测试人员负责。

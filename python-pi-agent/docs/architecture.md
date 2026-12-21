@@ -1,5 +1,7 @@
 # Architecture
 
+P0.6 通过显式组装入口 application/repair/assembly.py 连接 CLI、模型目录和可信 profile。演示只执行内置脚本。真实模型生成的源码只能在隔离容器内运行。报告离线读取证据和已脱敏的轨迹投影。见[第 74 章](../tutorials/74-repair-cli.md)。
+
 P0.5 在质检通过后关闭受管 Docker 环境，核对候选字节，再交给独立判分器。GradeSpec 在复现后固定最终套件，RepairArtifacts 将判定和报告状态分开。见 [ADR 0074](adr/0074-independent-repair-grade.md)。
 
 P0.4 的 SessionRepairExecutor.budgeted 在创建会话前将 Builder 和压缩策略绑定到同一 RepairBudgetTracker。FreshVerifierReviewer 使用独立组件、空工具集和同一计数器。路径和卫生检查、真实测试、独立质检、最终复验依次执行。详见[质检与预算](../tutorials/72-fresh-repair.md)。

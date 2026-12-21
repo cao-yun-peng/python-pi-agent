@@ -1,0 +1,15 @@
+schema_version: 1
+ticket_id: BUG-001
+base_commit: "8c089b8fd6c667b8a94aa50ab9054664cd2d7a2f"
+problem: normalize(None) raises AttributeError in src/parser.py
+criteria:
+  - Return empty text for None
+  - Preserve stripping of all whitespace, including tabs and newlines
+allowed_paths: [src/]
+protected_paths: [tests/]
+budget:
+  max_model_requests: 30
+  max_rework_rounds: 2
+  timeout_seconds: 600
+acceptance:
+  profile: parser-v1

@@ -174,6 +174,7 @@ class RepairWorkflow:
                 ticket,
                 stream,
                 run_id=artifacts.run_id if artifacts else None,
+                progress=artifacts.progress if artifacts else None,
                 report_errors=artifacts.report_errors if artifacts else None,
             )
             try:

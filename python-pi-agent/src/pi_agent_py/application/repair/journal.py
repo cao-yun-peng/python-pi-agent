@@ -1,5 +1,6 @@
 """One append-only timeline per run. Replay never invokes the agent."""
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
@@ -103,8 +104,10 @@ class Journal:
         *,
         run_id: str | None = None,
         report_errors: list[str] | None = None,
+        progress: Callable[[RunEvent], None] | None = None,
     ):
         self.stream = stream
+        self.progress = progress
         self.report_errors = report_errors
         self.current = RunEvent(
             ticket.ticket_id,
@@ -128,6 +131,13 @@ class Journal:
     def _write(self, event: RunEvent) -> None:
         self.stream.write(json.dumps(asdict(event)) + "\n")
         self.stream.flush()
+        if self.progress:
+            try:
+                self.progress(event)
+            except OSError:
+                self.progress = None
+                if self.report_errors is not None:
+                    self.report_errors.append("progress output unavailable")
 
 
 def replay(path: Path) -> RunEvent:

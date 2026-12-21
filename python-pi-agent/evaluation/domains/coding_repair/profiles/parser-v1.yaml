@@ -1,0 +1,8 @@
+# Public profile description. The immutable application registry owns the policy.
+schema_version: 1
+name: parser-v1
+target: test_parser.ParserTests.test_none_input
+regression_ids:
+  - test_regression.RegressionTests.test_empty
+  - test_regression.RegressionTests.test_strip
+expected_exceptions: [AssertionError, AttributeError]

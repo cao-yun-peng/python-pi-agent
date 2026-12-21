@@ -570,8 +570,13 @@ def render_inspection_html(
 ) -> str:
     """Render a self-contained, zero-network, XSS-hardened HTML time-travel report."""
     page_title = title or f"Trajectory Inspector - {loaded.source_label}"
-    escaped_title = html.escape(page_title, quote=True)
-    safe_json = _escape_json_for_html_script(loaded.to_dict())
+    return render_inspection_payload(loaded.to_dict(), title=page_title)
+
+
+def render_inspection_payload(payload: Mapping[str, JSONValue], *, title: str) -> str:
+    """Render an already redacted and serialized offline projection."""
+    escaped_title = html.escape(title, quote=True)
+    safe_json = _escape_json_for_html_script(payload)
     replacements = {
         "__PAGE_TITLE__": escaped_title,
         "__SAFE_JSON_PAYLOAD__": safe_json,

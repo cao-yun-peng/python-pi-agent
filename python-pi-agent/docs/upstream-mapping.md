@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+P0.6 在下文 P0.3 对照的 Pi agentLoop 之外实现评审入口，延续 DeepSeek Harness 的显式组装与回放思路。离线 HTML 复用本项目 application/inspection.py 和 observability/inspection，费用来自 observability/usage.py 的 UsageLedger。见[第 74 章](../tutorials/74-repair-cli.md)。
+
 P0.5 仍在 Pi agentLoop 之外组装策略，沿用下文 P0.3 的源码对照。独立判分复用本仓库 application/evaluation/docker.py 的 DockerTaskEnvironment 及 batch.py 的 OfficialGrader。GradeSpec 和分离报告错误的设计由本项目定义，见 [ADR 0074](adr/0074-independent-repair-grade.md)。
 
 P0.4 继续沿用下文 P0.3 所列 Pi agentLoop 边界。在循环外组合本地 FreshContextVerifier 和模型派发钩子，借鉴 DeepSeek Harness 显式组装能力的思路。按工单计数与逐轮质检文件属于本项目应用层约定，见[教程](../tutorials/72-fresh-repair.md)。

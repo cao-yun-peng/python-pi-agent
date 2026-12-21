@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>修复验收记录</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#202e2b;font:15px/1.65 system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:28px 5vw 68px}header,.row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+header{padding-bottom:18px;border-bottom:1px solid #cdd3cb;letter-spacing:.1em;font:600 13px monospace}
+a{color:#126352;text-underline-offset:4px}h1{font-size:clamp(25px,4vw,40px);line-height:1.25;letter-spacing:-.03em;margin:12px 0}
+h2{font-size:19px;margin:32px 0 12px}h3,p{margin:6px 0}small,.muted{color:#596862}
+.hero{padding:30px 0 16px}article,details.panel,.stats{background:#fff;border:1px solid #d9ded7;border-radius:14px;padding:20px;margin:12px 0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}strong{display:block;font-size:23px;font-weight:600}
+.badge{background:#e3eee9;color:#175d48;border-radius:6px;padding:5px 10px;font-weight:600}
+.bad{background:#fbe8d9;color:#943f21}summary{cursor:pointer;font-weight:600;padding:8px 0}
+pre{background:#192928;color:#e5efea;padding:16px;overflow:auto;border-radius:8px;line-height:1.6;font-size:13px}
+code{font-size:13px;overflow-wrap:anywhere}pre span{display:block}.add{color:#9ceabe}.del{color:#ffb7a7}
+p,h1,li{overflow-wrap:anywhere}li{padding:3px 0}li::marker{color:#297062}article.final{border-left:5px solid #26725a}
+@media(max-width:660px){.stats{grid-template-columns:1fr 1fr}article{padding:14px}}@media print{body{background:white}pre{white-space:pre-wrap;overflow-wrap:anywhere}}
+</style></head>
+<body><main><header>PI / REPAIR &nbsp; · &nbsp; 验收记录<a href="trajectory.html">查看 Builder 轨迹 ↗</a></header><div id="app"></div></main>
+<script type="application/json" id="data">__SAFE_JSON_PAYLOAD__</script>
+<script>
+"use strict";
+const d=JSON.parse(document.getElementById("data").textContent),app=document.getElementById("app");
+function el(parent,tag,text,cls){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=String(text);parent.append(n);return n}
+function pill(parent,label,ok){el(parent,"span",label,ok?"badge":"badge bad")}
+function fold(parent,label){const node=el(parent,"details");el(node,"summary",label);return node}
+const r=d.result,g=d.grade,u=d.usage,m=d.manifest;
+const hero=el(app,"section",null,"hero"),topline=el(hero,"div",null,"row");
+el(topline,"code",r.ticket_id+"  /  "+(m.profile||"—"));
+pill(topline,d.issues.length?"证据待核对":r.reason==="grade_passed"?"验收通过":r.state,!d.issues.length&&r.reason==="grade_passed");
+el(hero,"h1",m.problem||r.ticket_id);
+for(const c of m.criteria||[])el(hero,"p","· "+c,"muted");
+for(const warn of [...d.issues,...(d.acceptance.report_errors||[])])el(hero,"p",warn,"badge bad");
+const stats=el(app,"section",null,"stats");
+for(const [label,value] of [["候选轮次",r.attempt],["终验通过 / 执行",g.executed?g.passed_count+" / "+g.executed:"未执行"],["请求 / 预算",(u.model_requests??"?")+" / "+(u.max_model_requests??"?")],["估算费用 · USD",u.estimated_cost_usd??"未知"]]){
+const box=el(stats,"div");el(box,"small",label);el(box,"strong",value)}
+el(app,"h2","候选补丁与独立质检");
+for(const a of d.attempts){
+const card=el(app,"article"),row=el(card,"div",null,"row"),t=a.tests,v=a.review;
+el(row,"h3","v"+a.attempt+"   ·   "+(a.patch.changed_files||[]).join(", "));
+pill(row,v.verification_error?"质检故障":v.accepted?"质检通过":v.accepted===false?"质检拒绝":"未质检",v.accepted);
+el(card,"p",t.outcome?"公开测试 · "+t.outcome+"   "+t.passed_count+" / "+t.executed:"未执行公开测试","muted");
+el(card,"p",v.summary);for(const defect of v.defects||[])el(card,"p",defect,"badge bad");
+const diff=fold(card,"查看变更  +"+(a.patch.additions||0)+"  −"+(a.patch.deletions||0));
+diff.open=a.attempt===r.attempt;
+const pre=el(diff,"pre");for(const line of a.diff.split("\n"))el(pre,"span",line||" ",line.startsWith("+")?"add":line.startsWith("-")?"del":"");
+el(card,"code",a.patch.patch_sha256,"muted")}
+el(app,"h2","独立验收");
+const end=el(app,"article",null,"final");el(end,"h3",r.reason);el(end,"p",g.summary||g.outcome||"无终验记录");
+for(const [name,value] of [["基线",r.base_commit],["补丁",r.patch_sha256],["套件",g.suite_sha256],["运行",r.run_id]])el(el(end,"p"),"code",name+"  "+(value||"—"));
+const timeline=fold(app,"阶段记录 · "+d.events.length);timeline.className="panel";
+const list=el(timeline,"ol");for(const event of d.events)el(list,"li",event.state+"  ·  "+event.reason);
+const usage=fold(app,"用量明细");usage.className="panel";el(usage,"pre",JSON.stringify(u,null,2));
+</script></body></html>

@@ -72,6 +72,7 @@ from .console import (
 )
 from .errors import CliConfigurationError, CliError, CliStorageError, CliUsageError
 from .sessions import validate_session_id
+from pi_agent_py.cli.repair import register_repair, repair_command
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -187,6 +188,8 @@ async def _run_cli_async_impl(
         return EXIT_USAGE
     if isinstance(parsed, int):
         return parsed
+    if isinstance(parsed, argparse.Namespace):
+        return await repair_command(parsed, stdout, stderr)
     if isinstance(parsed, _InspectOptions):
         return await _inspect_command(parsed, stdout, stderr)
     options = parsed
@@ -223,7 +226,7 @@ async def _run_cli_async_impl(
 
 def _parse_options(
     arguments: list[str], stdout: TextIO, stderr: TextIO
-) -> CliOptions | _InspectOptions | int:
+) -> CliOptions | _InspectOptions | argparse.Namespace | int:
     parser = _build_parser()
     if not arguments:
         with redirect_stdout(stderr):
@@ -236,6 +239,8 @@ def _parse_options(
             return int(error.code) if isinstance(error.code, int) else EXIT_USAGE
 
     command_value = namespace.command
+    if command_value == "repair":
+        return namespace
     if command_value == "inspect":
         return _parse_inspect_options(namespace)
     if command_value not in ("check", "chat", "run"):
@@ -286,6 +291,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
+    register_repair(subcommands.add_parser("repair",help="validate, run and inspect repairs"))
 
     check = subcommands.add_parser(
         "check",
