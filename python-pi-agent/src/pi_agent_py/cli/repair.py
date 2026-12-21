@@ -47,8 +47,9 @@ async def repair_command(
 
     try:
         if args.action == "report":
-            print(assembly.rebuild_report(args.run_dir), file=stdout)
-            print(args.run_dir / "trajectory.html", file=stdout)
+            report_path = assembly.rebuild_report(args.run_dir)
+            print(report_path, file=stdout)
+            print(report_path.with_name("trajectory.html"), file=stdout)
             return 0
         if args.action == "inspect":
             report = assembly.inspect_run(args.run_dir)
