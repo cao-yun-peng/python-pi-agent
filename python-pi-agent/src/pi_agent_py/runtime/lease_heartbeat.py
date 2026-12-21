@@ -300,11 +300,12 @@ class LeaseHeartbeat:
                     if self._lost is None:
                         self._lose("heartbeat_stopped")
                     work_task.cancel()
-                outcome = await work_task
                 heartbeat.cancel()
-            # Business exceptions are raised outside TaskGroup, without an ExceptionGroup wrapper.
+            # TaskGroup joins cancelled work. Check lease loss before reading a
+            # cancelled child's result, which can itself raise CancelledError.
             if self._lost is not None:
                 raise self._lost
+            outcome = work_task.result()
             if outcome.error is not None:
                 raise outcome.error
             self.ensure_active()

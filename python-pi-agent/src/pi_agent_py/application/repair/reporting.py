@@ -209,4 +209,5 @@ def rebuild_report(run_dir: Path) -> Path:
     )
     _publish(root / "trajectory.html", time_travel)
     _publish(root / "report.html", html)
-    return root / "report.html"
+    # Preserve the caller's path spelling (including Windows short names).
+    return run_dir.absolute() / "report.html"
