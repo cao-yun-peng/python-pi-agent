@@ -1,5 +1,7 @@
 # Knowledge Map
 
+P0.7 见[适配器](../src/pi_agent_py/application/repair/swebench_runner.py)和[第 75 章](../tutorials/75-repair-shadow-grading.md)。掌握标准是能区分容器健康、基线红绿断言、工单放行和官方解决，并指出只有最终判分时无法确认的反事实。R1/R2 真实模型结果待验证。
+
 P0.6 见[工单解析](../src/pi_agent_py/application/repair/config.py)、[离线报告](../src/pi_agent_py/application/repair/reporting.py)和[命令演示](../tutorials/74-repair-cli.md)。掌握标准是能解释未知费用、复建报告并区分质检失败和测试失败。已核对离线 CLI 与重建摘要，真实服务和安全专项待验证。
 
 P0.5 见[判分器](../src/pi_agent_py/application/repair/grading.py)、[产物管理](../src/pi_agent_py/application/repair/artifacts.py)和[第 73 章](../tutorials/73-independent-grade.md)。掌握标准是解释 T20、隐藏用例拒绝、Docker 故障和报告丢失的区别。已运行本地示例，专项测试和官方判分待验证。

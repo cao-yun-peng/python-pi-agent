@@ -12,7 +12,7 @@ from ...domain import ProviderRequestContext
 from ...errors import AgentLoopLimitError
 from ...observability.events import EventRedactionPolicy
 from ...observability.inspection import build_trajectory_inspection
-from ...ports import ModelProvider, SessionStore
+from ...ports import EventSink, ModelProvider, SessionStore
 from ...providers.dispatch import bind_model_dispatch
 from ...runtime.components import AgentComponents
 from ...runtime.session import AgentSession
@@ -97,6 +97,7 @@ class SessionRepairExecutor:
         budget: RepairBudgetTracker,
         *,
         session_store: SessionStore | None = None,
+        event_sink: EventSink | None = None,
     ) -> AsyncIterator["SessionRepairExecutor"]:
         """Own one session. Inject JsonlSessionStore(case_root / "session.jsonl") for inspection."""
         store = session_store if session_store is not None else InMemorySessionStore()
@@ -105,6 +106,7 @@ class SessionRepairExecutor:
             session_id,
             store,
             budget.bind_builder(components),
+            event_sink=event_sink,
         )
         try:
             yield cls(session, workspace, output)

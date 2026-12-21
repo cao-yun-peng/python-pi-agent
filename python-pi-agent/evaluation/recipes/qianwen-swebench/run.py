@@ -24,7 +24,8 @@ from pi_agent_py.application.provider_catalog import default_provider_catalog
 from pi_agent_py.application.evaluation import CodingTask, ContextConfig
 from pi_agent_py.application.evaluation.batch import OfficialGrader, digest, read_record, run_batch, write_record
 from pi_agent_py.application.evaluation.docker import DockerTaskEnvironment, run_command
-from pi_agent_py.application.evaluation.config import parse_recipe_policy, with_resilience
+from pi_agent_py.application.evaluation.config import REPAIR_VARIANTS, parse_recipe_policy, with_resilience
+from pi_agent_py.application.repair.swebench_runner import run_repair_task
 from pi_agent_py.ports import ProviderCandidate
 from pi_agent_py.domain import Finish, Message, ModelRequestTarget, ProviderRequestContext, TextDelta, ThinkingDelta, TokenUsage
 from pi_agent_py.errors import AgentLoopLimitError, ProviderAuthenticationError, SandboxUnavailableError
@@ -168,6 +169,8 @@ def make_batch_manifest(tasks, target, policy, source, code_commit, grader_sha25
         'history': 'base-only', 'runtime_versions': versions}
     if variant is not None:
         identity['variant'] = variant.record()
+        if variant.name in REPAIR_VARIANTS:
+            identity['repair'] = REPAIR_VARIANTS[variant.name].record()
     identity_hash = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     return {'schema_version': 1, 'identity_hash': identity_hash, 'identity': identity,
         'instance_ids': [task.instance_id for task in tasks]}
@@ -241,6 +244,10 @@ async def main(resume_preparation=False, retain_images=False):
     budget, retry = parse_recipe_policy(policy)
     variant_record = selected.get('variant')
     variant = ContextConfig.from_mapping(variant_record) if variant_record is not None else None
+    repair = REPAIR_VARIANTS.get(variant.name) if variant else None
+    if selected.get('repair') != (repair.record() if repair else None):
+        raise ValueError('frozen repair settings disagree with the selected arm')
+    runner_options = {'task_runner': run_repair_task} if repair else {}
     manifest = read_record(HERE / 'data/tasks.json')
     tasks = [CodingTask.from_row(r) for r in manifest['tasks']]
     catalog = default_provider_catalog()
@@ -264,6 +271,7 @@ async def main(resume_preparation=False, retain_images=False):
         'code_commit': commit, 'initial_image_tags': sorted(initial_tags), 'initial_image_ids': sorted(initial_ids),
         'target': {'provider': target.provider, 'model': target.model, 'parameters': parameters}, 'policy': policy,
         'variant': variant.record() if variant is not None else None,
+        **({'repair': repair.record()} if repair else {}),
         'versions': {n: importlib.metadata.version(n) for n in ('swebench','datasets','docker','httpx','pi-agent-py')}})
     source = paired_source(manifest['source'], selected, digest(HERE/'frozen-code.json'),
                            digest(HERE/'data/tasks.json'))
@@ -349,12 +357,17 @@ async def main(resume_preparation=False, retain_images=False):
                             raise SandboxUnavailableError('task image changed after preparation')
                         return identity
                 batch = await run_batch([task],PinnedEnvironment,provider,target,grader,HERE/'cases'/f'{index:02d}',
-                    budget=budget,source=source,code_commit=commit,grading_data_sha256=grader.data_sha256,context_config=variant)
+                    budget=budget,source=source,code_commit=commit,grading_data_sha256=grader.data_sha256,context_config=variant, **runner_options)
                 detail = batch['rows'][task.instance_id]
                 row.update(detail)
                 case_path = detail.get('case_path')
                 if isinstance(case_path, str):
                     try:
+                        if repair:
+                            case_report = read_record(Path(case_path) / 'report.json')
+                            for key in ('repair_state','repair_reason','repair_accepted','repair_attempts',
+                                        'verifier_requests','role_requests','shadow_attempt','shadow_patch_sha256','prior_gate_rejection'):
+                                row[key] = case_report.get(key)
                         loaded_inspection = await load_case_trajectory_inspection(case_path, price=case_price)
                         row['trajectory_diagnostics'] = loaded_inspection.inspection.diagnostics.to_dict()
                     except Exception as error:

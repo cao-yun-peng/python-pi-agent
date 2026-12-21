@@ -26,3 +26,5 @@
 每个实验目录根部写入 compare 契约所需的 `batch.json` 与 `state.json`。配对 identity 使用共同题集、代码、模型、policy 和费用设置，不包含实验目录名或带变体/时间戳的 selection 文件哈希。不同实验臂共用 Docker 主机时，可在首个臂使用 `run.py --retain-images` 保留其导入的题目镜像；后续臂启动时会把这些镜像识别为预存镜像并复用。所有臂完成后可统一清理这些镜像。也可在启动任一臂前用 `image_transport.py` 预拉完整题集的镜像。
 
 整理版本已验证固定版本数据准备、源码冻结、FakeProvider 自检及 6 个离线回归用例。实际十题结果来自原始冻结实验，见 evaluation/results/formal10-qianwen-20261124；没有为了验证文档再次产生付费测评。
+
+Repair 配方可选择 `--variant r1_gate_only` 或 `--variant r2_fresh_verifier`。两臂使用 G1 上下文策略，只有后者调用无工具质检模型。根目录的 patch.diff 供影子判分，不能据此推断 Repair 已放行。冻结方式及混淆矩阵口径见[第 75 章](../../../tutorials/75-repair-shadow-grading.md)。

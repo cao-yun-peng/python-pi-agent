@@ -227,6 +227,12 @@ class RepairEvalConfig:
         return asdict(self)
 
 
+REPAIR_VARIANTS: Mapping[str, RepairEvalConfig] = MappingProxyType({
+    "r1_gate_only": RepairEvalConfig(),
+    "r2_fresh_verifier": RepairEvalConfig(enable_fresh_verifier=True),
+})
+
+
 @dataclass(frozen=True, slots=True)
 class EvalConfig:
     """Evaluation settings with an optional repair runner configuration."""

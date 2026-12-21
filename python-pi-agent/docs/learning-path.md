@@ -1,5 +1,7 @@
 # Learning Path
 
+完成第 74 章后，按[第 75 章](../tutorials/75-repair-shadow-grading.md)对照低预算配方的两条 Repair 臂，解释为什么被拒绝的补丁仍需送判，为什么没有预测的题不能当作官方判错。
+
 完成第 73 章后按[第 74 章](../tutorials/74-repair-cli.md)依次运行 check、demo、inspect 和 report。将报告中的 v1 拒绝理由与 v2 补丁逐行对应。
 
 完成独立质检后按[第 73 章](../tutorials/73-independent-grade.md)重建一次最终验收的证据链，指出哪些文件能证明通过，哪些只证明提交过补丁。

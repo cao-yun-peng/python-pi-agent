@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+P0.7 保持下文 P0.3 对照的 Pi 循环边界。复用本仓库 evaluation/runner.py 的 AssertionVerifier 与 batch.py 的 run_batch，通过调用方注入策略，延续 DeepSeek Harness 的显式组装思路。详见[第 75 章](../tutorials/75-repair-shadow-grading.md)。
+
 P0.6 在下文 P0.3 对照的 Pi agentLoop 之外实现评审入口，延续 DeepSeek Harness 的显式组装与回放思路。离线 HTML 复用本项目 application/inspection.py 和 observability/inspection，费用来自 observability/usage.py 的 UsageLedger。见[第 74 章](../tutorials/74-repair-cli.md)。
 
 P0.5 仍在 Pi agentLoop 之外组装策略，沿用下文 P0.3 的源码对照。独立判分复用本仓库 application/evaluation/docker.py 的 DockerTaskEnvironment 及 batch.py 的 OfficialGrader。GradeSpec 和分离报告错误的设计由本项目定义，见 [ADR 0074](adr/0074-independent-repair-grade.md)。

@@ -25,6 +25,10 @@ for selected in selection['selected']:
         path=Path(row['case_path'])/'report.json'
         if path.exists():
             report=read_record(path)
+            if 'repair_accepted' in report:
+                for key in ('repair_state','repair_reason','repair_accepted','repair_attempts',
+                            'verifier_requests','role_requests','shadow_attempt','shadow_patch_sha256','prior_gate_rejection'):
+                    row[key] = report.get(key)
             row['termination_error_type']=report.get('error_type')
             row['partial_patch_error_type']=report.get('patch_error_type')
             row['agent_duration_seconds']=report.get('duration_seconds')
@@ -74,15 +78,52 @@ metrics.update(gold_preflight_passed=sum(r.get('gold_passed') is True for r in r
                prefix_breaks_by_reason=dict(sorted(prefix_breaks_by_reason.items())),
                prefix_break_recomputed_input_tokens=prefix_break_recomputed_total,
                prefix_break_recomputed_tokens_by_reason=dict(sorted(prefix_break_recomputed_by_reason.items())),
-               resolved_fraction_fixed=summary['resolved_instances']/10)
+               resolved_fraction_fixed=summary['resolved_instances']/len(rows))
 valid=metrics['gold_preflight_passed']
 metrics['resolved_fraction_gold_valid']=(summary['resolved_instances']/valid if valid else None) if summary['status']=='finished' else None
+repair_rows = [r for r in rows if type(r.get('repair_accepted')) is bool]
+if repair_rows:
+    matrix = {action: {'resolved': 0, 'unresolved': 0} for action in ('accepted','blocked')}
+    roles = collections.Counter(builder=0, verifier=0, compaction=0)
+    recovered = 0
+    for row in repair_rows:
+        counts = row.get('role_requests')
+        if counts:
+            roles.update(counts)
+        else:
+            verifier = row.get('verifier_requests') or 0
+            roles.update(verifier=verifier, builder=max(0,(row.get('consumed_requests') or 0)-verifier))
+        if (row.get('grade_status') != 'graded' or row.get('tests_executed') is not True
+                or type(row.get('resolved')) is not bool):
+            continue
+        action = 'accepted' if row['repair_accepted'] else 'blocked'
+        verdict = 'resolved' if row['resolved'] else 'unresolved'
+        matrix[action][verdict] += 1
+        if row['repair_accepted'] and row['resolved'] and row.get('prior_gate_rejection'):
+            recovered += 1
+    accepted, blocked = matrix['accepted'], matrix['blocked']
+    resolved = accepted['resolved'] + blocked['resolved']
+    unresolved = accepted['unresolved'] + blocked['unresolved']
+    total_calls = sum(roles.values())
+    metrics['repair'] = {
+        'confusion_matrix': matrix,
+        'graded': resolved + unresolved,
+        'excluded_ungraded': len(repair_rows) - resolved - unresolved,
+        'true_rejects': blocked['unresolved'],
+        'false_rejects': blocked['resolved'],
+        'false_accepts': accepted['unresolved'],
+        'resolved_after_rework': recovered,
+        'false_reject_rate': blocked['resolved'] / resolved if resolved else None,
+        'false_accept_rate': accepted['unresolved'] / unresolved if unresolved else None,
+        'role_requests': dict(roles),
+        'role_request_share': {k: v / total_calls if total_calls else None for k,v in roles.items()},
+    }
 report={'selection':selection,'summary':metrics,'rows':rows}
 write_record(HERE/'analysis.json',report)
-lines=['千问 DeepSeek：固定十题正式子集评测',
+lines=[f'千问 DeepSeek · 固定 {len(rows)} 题子集评测',
        '代码 commit: '+selection['code_commit'],
        '数据: SWE-bench/SWE-bench_Lite / test / '+selection['source']['revision'],
-       '范围: Requests/Pytest/Sphinx/Flask 分层抽样，固定种子20261124；不是全量成绩。',
+       '范围以 selection.json 冻结题集为准。',
        f"每题一次尝试；{policy['max_requests']}次逻辑请求/{policy['timeout_seconds']}秒/输出上限{selection['max_tokens']}/verification {policy['verification_timeout_seconds']}秒；失败不替换。",
        '耗时为Agent任务执行时间（含工具），不含镜像准备、gold预检和独立官方判分。',
        '计费: 双口径输出（保守记账不计缓存优惠用于预算护栏；缓存真实口径按冻结缓存价估算，实际以账单为准）。','',
@@ -104,6 +145,13 @@ for row in rows:
     lines.append(f"{row['index']} | {row['instance_id']} | {execution} | {verdict} | "
                  f"{row['logical_requests_started']}/{row['physical_requests_started']} | {row.get('duration_seconds')} | "
                  f"{hit_ratio:.1%} | {cost:.4f} | {cache_cost:.4f}")
+if repair_rows:
+    lines += ['', 'Repair | Official Resolved | Official Unresolved',
+              f"放行 | {accepted['resolved']} | {accepted['unresolved']}",
+              f"拦截 | {blocked['resolved']} | {blocked['unresolved']}",
+              f"真拦截 {blocked['unresolved']}，曾被拦截并在返工后放行且官方通过 {recovered}。",
+              '仅判最后的合规补丁，无法确定旧补丁的官方结果。未执行判分的题目不进入矩阵。',
+              '误拒率以官方通过数为分母，漏过率以官方未通过数为分母。空分母记为 null。']
 lines+=['',json.dumps(report['summary'],ensure_ascii=False,indent=2)]
 (HERE/'REPORT.txt').write_text('\n'.join(lines)+'\n',encoding='utf-8')
 print(json.dumps({'finished':summary['finished_instances'],'resolved':summary['resolved_instances'],

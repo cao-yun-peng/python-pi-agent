@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -21,7 +21,7 @@ import tarfile
 import yaml
 
 from pi_agent_py.application.evaluation import CodingTask, resolve_variant
-from pi_agent_py.application.evaluation.config import parse_recipe_policy
+from pi_agent_py.application.evaluation.config import REPAIR_VARIANTS, parse_recipe_policy
 
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parents[3]
@@ -75,7 +75,14 @@ def freeze(args: argparse.Namespace) -> Path:
     policy = {key: value for key, value in budget.record().items() if key not in ('enable_verify', 'gold_preflight')}
     policy.update(retry_attempts=retry.max_total_attempts, retry_base_seconds=retry.base_delay_seconds,
                   retry_max_seconds=retry.max_delay_seconds, retry_elapsed_seconds=retry.max_elapsed_seconds)
-    variant=resolve_variant(getattr(args,'variant',None),getattr(args,'variant_file',None))
+    name = getattr(args, 'variant', None)
+    repair = REPAIR_VARIANTS.get(name)
+    if repair is not None:
+        variant = replace(resolve_variant('g1_cache_friendly'), name=name)
+    else:
+        variant = resolve_variant(name, getattr(args, 'variant_file', None))
+        if variant and variant.name in REPAIR_VARIANTS:
+            raise ValueError('use --variant for a registered repair arm')
     commit=subprocess.check_output(['git','rev-parse',args.code_commit],cwd=ROOT,text=True).strip()
     runtime_status=subprocess.check_output(
         ['git','status','--porcelain','--untracked-files=all','--','python-pi-agent/src'],
@@ -134,6 +141,7 @@ def freeze(args: argparse.Namespace) -> Path:
         'tasks_sha256':digest(output/'data/tasks.json'),'grader_data_sha256':digest(output/'data/grader-data.json'),
         'provider_config_sha256':digest(output/'provider.yaml'),'policy_sha256':digest(output/'policy.json'),
         'variant':variant.record() if variant is not None else None,
+        **({'repair':repair.record()} if repair else {}),
         'code_commit':commit})
     return output
 
@@ -159,6 +167,6 @@ if __name__=='__main__':
     variants.add_argument('--variant',choices=('g0_baseline','g1_cache_friendly','g2_sliding_budget',
                                                'g3_auto_compaction','g4_observation_masking',
                                                'g5_mask_stride_1','g6_cache_aware_masking',
-                                               'g_ptc_read_batch'))
+                                               'g_ptc_read_batch', *REPAIR_VARIANTS))
     variants.add_argument('--variant-file',type=Path)
     print(json.dumps({'prepared':str(freeze(parser.parse_args())),'paid_model_calls':0}))

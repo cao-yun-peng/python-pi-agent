@@ -1,5 +1,7 @@
 # Architecture
 
+P0.7 将 run_repair_task 注入 run_batch。工单只做自验和质检，正式计费、镜像与官方判分由低预算配方控制。影子提交的 patch.diff 与工单是否放行独立。见[第 75 章](../tutorials/75-repair-shadow-grading.md)。
+
 P0.6 通过显式组装入口 application/repair/assembly.py 连接 CLI、模型目录和可信 profile。演示只执行内置脚本。真实模型生成的源码只能在隔离容器内运行。报告离线读取证据和已脱敏的轨迹投影。见[第 74 章](../tutorials/74-repair-cli.md)。
 
 P0.5 在质检通过后关闭受管 Docker 环境，核对候选字节，再交给独立判分器。GradeSpec 在复现后固定最终套件，RepairArtifacts 将判定和报告状态分开。见 [ADR 0074](adr/0074-independent-repair-grade.md)。
