@@ -207,12 +207,34 @@ def resolve_variant(name: str | None = None, path: str | Path | None = None) -> 
 
 
 @dataclass(frozen=True, slots=True)
+class RepairEvalConfig:
+    """Optional runner settings, independent of context strategy and batch identity."""
+
+    max_rework_rounds: int = 2
+    require_self_verify: bool = True
+    enable_fresh_verifier: bool = False
+    verifier_max_requests: int = 4
+
+    def __post_init__(self) -> None:
+        if type(self.max_rework_rounds) is not int or self.max_rework_rounds < 0:
+            raise ValueError("max_rework_rounds must be a non-negative integer")
+        if type(self.verifier_max_requests) is not int or self.verifier_max_requests < 1:
+            raise ValueError("verifier_max_requests must be a positive integer")
+        if type(self.require_self_verify) is not bool or type(self.enable_fresh_verifier) is not bool:
+            raise ValueError("repair verification flags must be booleans")
+
+    def record(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
 class EvalConfig:
-    """Single YAML evaluation configuration with model, budget, and context sections."""
+    """Evaluation settings with an optional repair runner configuration."""
 
     model: ModelConfig = field(default_factory=ModelConfig)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     context: ContextConfig = field(default_factory=ContextConfig)
+    repair: RepairEvalConfig | None = None
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> EvalConfig:
@@ -220,8 +242,13 @@ class EvalConfig:
         raw: object = yaml.safe_load(file_path.read_text(encoding="utf-8"))
         if raw is None:
             raw = {}
-        if not isinstance(raw, dict) or raw.keys() - {"model", "budget", "context"}:
-            raise ValueError("expected evaluation YAML mapping with model, budget and context sections")
+        if not isinstance(raw, dict) or raw.keys() - {"model", "budget", "context", "repair"}:
+            raise ValueError("expected evaluation YAML with model, budget, context and optional repair sections")
+        repair_raw = raw.get("repair")
+        if repair_raw is not None and (
+            not isinstance(repair_raw, dict) or repair_raw.keys() - {item.name for item in fields(RepairEvalConfig)}
+        ):
+            raise ValueError("invalid repair settings")
         model_raw = raw.get("model", {})
         budget_raw = raw.get("budget", {})
         if not isinstance(model_raw, dict) or model_raw.keys() - {item.name for item in fields(ModelConfig)}:
@@ -249,6 +276,7 @@ class EvalConfig:
             model=ModelConfig(**model_raw),
             budget=BudgetConfig(**budget_raw),
             context=context,
+            repair=RepairEvalConfig(**repair_raw) if repair_raw is not None else None,
         )
 
     def record(self) -> dict[str, object]:
@@ -256,6 +284,7 @@ class EvalConfig:
             "model": self.model.record(),
             "budget": self.budget.record(),
             "context": self.context.record(),
+            **({"repair": self.repair.record()} if self.repair is not None else {}),
         }
 
 

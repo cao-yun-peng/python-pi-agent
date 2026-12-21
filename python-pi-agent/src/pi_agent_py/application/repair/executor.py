@@ -12,7 +12,7 @@ from ...domain import ProviderRequestContext
 from ...errors import AgentLoopLimitError
 from ...observability.events import EventRedactionPolicy
 from ...observability.inspection import build_trajectory_inspection
-from ...ports import ModelProvider
+from ...ports import ModelProvider, SessionStore
 from ...providers.dispatch import bind_model_dispatch
 from ...runtime.components import AgentComponents
 from ...runtime.session import AgentSession
@@ -95,9 +95,11 @@ class SessionRepairExecutor:
         workspace: PatchSource,
         output: Path | RepairArtifacts,
         budget: RepairBudgetTracker,
+        *,
+        session_store: SessionStore | None = None,
     ) -> AsyncIterator["SessionRepairExecutor"]:
-        """Own one builder session across every revision of this ticket."""
-        store = InMemorySessionStore()
+        """Own one session. Inject JsonlSessionStore(case_root / "session.jsonl") for inspection."""
+        store = session_store if session_store is not None else InMemorySessionStore()
         session_id = "builder-" + budget.ticket.ticket_id
         session = AgentSession(
             session_id,
@@ -174,21 +176,14 @@ class SessionRepairExecutor:
                 continue
             meta = message.structured_content
             code = meta.get("code") if isinstance(meta, dict) else None
-            content = message.content.lower()
-            if code in ("permission_denied", "symlink_denied", "policy_denied") or any(
-                marker in content
-                for marker in ("denied", "blocked by", "not authorized")
-            ):
+            # Bash output belongs to the command, not the runtime's policy layer.
+            denied = message.tool_name != "bash" and message.content.strip() in (
+                "Tool call was denied by the approval policy.",
+                "Tool execution was blocked by the execution policy.",
+            )
+            if code in ("permission_denied", "symlink_denied", "policy_denied") or denied:
                 pending[key] = ToolPolicyDenied("tool failed: permission denied")
-            elif code in (
-                "unavailable",
-                "outcome_unknown",
-                "protocol_error",
-                "timeout",
-            ) or any(
-                marker in content
-                for marker in ("execution failed", "timed out", "unavailable")
-            ):
+            elif code in ("unavailable", "outcome_unknown", "protocol_error"):
                 pending.setdefault(
                     key, ToolUnavailable("tool failed: infrastructure unavailable")
                 )

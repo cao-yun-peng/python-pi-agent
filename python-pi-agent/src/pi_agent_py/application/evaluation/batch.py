@@ -93,6 +93,27 @@ class GradeResult:
     tests_executed: bool
 
 
+class TaskRunner(Protocol):
+    """Execute one case. Batch owns scheduling, resume and official grading."""
+
+    async def __call__(
+        self,
+        task: CodingTask,
+        environment: TaskEnvironment,
+        provider: ModelProvider,
+        target: ModelRequestTarget,
+        output: Path,
+        *,
+        source: dict[str, str],
+        code_commit: str,
+        budget: BudgetConfig | None = None,
+        context_config: ContextConfig | None = None,
+        limiter: SharedRequestLimiter | None = None,
+        environment_factory: Callable[[], TaskEnvironment] | None = None,
+        d_trial: bool = False,
+    ) -> dict[str, object]: ...
+
+
 class CaseGrader(Protocol):
     async def evaluate(
         self, task: CodingTask, prediction: Path | None, output: Path, *, gold: bool = False
@@ -293,6 +314,7 @@ async def run_batch(
     code_commit: str,
     grading_data_sha256: str = "",
     resume: bool = False,
+    task_runner: TaskRunner = run_task,
 ) -> dict[str, object]:
     """Run tasks serially with task-level resume, optional gold preflight, and official grading."""
     cfg_budget = budget or BudgetConfig()
@@ -413,7 +435,7 @@ async def run_batch(
                     write_record(output / "state.json", state)
                     summarize(output)
 
-                    execution = await run_task(
+                    execution = await task_runner(
                         task,
                         environment_factory(),
                         provider,

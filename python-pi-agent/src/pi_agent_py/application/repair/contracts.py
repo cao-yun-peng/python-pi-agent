@@ -22,7 +22,7 @@ class RepairTicket:
 
     def __post_init__(self) -> None:
         if not isinstance(self.ticket_id, str) or not re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", self.ticket_id
+            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", self.ticket_id
         ):
             raise ValueError("invalid ticket_id")
         if not isinstance(self.base_commit, str) or not re.fullmatch(
