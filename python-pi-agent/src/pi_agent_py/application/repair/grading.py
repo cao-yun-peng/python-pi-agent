@@ -128,6 +128,8 @@ class DockerRepairEnvironment:
     async def __aenter__(self) -> Self:
         try:
             self.image_id = await self.environment.start(self.task)
+        except TimeoutError:
+            raise
         except Exception as exc:
             raise SandboxUnavailableError("Docker startup failed") from exc
         return self
@@ -135,6 +137,8 @@ class DockerRepairEnvironment:
     async def export_patch(self) -> str:
         try:
             return await self.environment.export_patch()
+        except TimeoutError:
+            raise
         except Exception as exc:
             raise SandboxUnavailableError("Docker export failed") from exc
 
@@ -201,6 +205,12 @@ class SWEbenchGraderAdapter:
                 result = await self.grader.evaluate(
                     self.task, prediction, self.output / "final" / "official"
                 )
+        except TimeoutError:
+            return replace(
+                evidence,
+                outcome="timeout",
+                summary="Official grader timed out",
+            )
         except Exception:
             return replace(
                 evidence,
