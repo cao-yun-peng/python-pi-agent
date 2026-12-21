@@ -1,5 +1,8 @@
 """Connect a real builder session to the P0.1 repair callback."""
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -9,17 +12,36 @@ from ...domain import ProviderRequestContext
 from ...errors import AgentLoopLimitError
 from ...ports import ModelProvider
 from ...providers.dispatch import bind_model_dispatch
+from ...runtime.components import AgentComponents
 from ...runtime.session import AgentSession
+from ...storage.memory import InMemorySessionStore
 from .contracts import RepairTicket, State
 from .journal import RunEvent
 
 
-class RepairBudget:
+class RepairBudgetTracker:
     """Bind the same per-ticket dispatch limit to builder and reviewer."""
 
     def __init__(self, ticket: RepairTicket):
+        self.ticket = ticket
         self.remaining = ticket.max_model_requests
         self.exhausted = False
+
+    @property
+    def used(self) -> int:
+        return self.ticket.max_model_requests - self.remaining
+
+    def bind_builder(self, components: AgentComponents) -> AgentComponents:
+        """Bind before session construction so automatic summaries share the limit."""
+        compaction = components.compaction
+        if compaction is not None:
+            binder = getattr(compaction.strategy, "bind_dispatch", None)
+            if not callable(binder):
+                raise ValueError("budgeted compaction requires dispatch support")
+            compaction = replace(compaction, strategy=binder(self))
+        return components.replace(
+            provider=self.bind(components.provider), compaction=compaction
+        )
 
     def bind(self, provider: ModelProvider) -> ModelProvider:
         return bind_model_dispatch(provider, self)
@@ -29,6 +51,10 @@ class RepairBudget:
             self.exhausted = True
             raise AgentLoopLimitError("repair request budget exhausted")
         self.remaining -= 1
+
+
+# Compatibility for P0.3 callers.
+RepairBudget = RepairBudgetTracker
 
 
 class ToolPolicyDenied(RuntimeError):
@@ -51,6 +77,26 @@ class SessionRepairExecutor:
         self.workspace = workspace
         self.output = output
         self.attempt = 0
+
+    @classmethod
+    @asynccontextmanager
+    async def budgeted(
+        cls,
+        components: AgentComponents,
+        workspace: PatchSource,
+        output: Path,
+        budget: RepairBudgetTracker,
+    ) -> AsyncIterator["SessionRepairExecutor"]:
+        """Own one builder session across every revision of this ticket."""
+        session = AgentSession(
+            "builder-" + budget.ticket.ticket_id,
+            InMemorySessionStore(),
+            budget.bind_builder(components),
+        )
+        try:
+            yield cls(session, workspace, output)
+        finally:
+            await session.close()
 
     async def repair(self, prompt: str) -> str:
         self.attempt += 1

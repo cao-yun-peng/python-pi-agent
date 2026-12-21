@@ -1,5 +1,7 @@
 # Architecture
 
+P0.4 的 SessionRepairExecutor.budgeted 在创建会话前将 Builder 和压缩策略绑定到同一 RepairBudgetTracker。FreshVerifierReviewer 使用独立组件、空工具集和同一计数器。路径和卫生检查、真实测试、独立质检、最终复验依次执行。详见[质检与预算](../tutorials/72-fresh-repair.md)。
+
 工单验收由 [AcceptanceProfile](../src/pi_agent_py/application/repair/contracts.py) 定义用例与异常契约，子进程记录结构化结果，父进程核对配置、套件摘要与用例身份。Git 预检拒绝与环境错误分开处理。见 [ADR 0073](adr/0073-acceptance-profile.md)。
 
 P0.3 在 application/repair 内先核验路径和卫生，再从基础提交构造独立目录执行目标用例与回归套件。RepairBudget 通过现有 dispatch hook 显式共享，TestEvidence 绑定补丁、提交和套件摘要。见 [ADR 0072](adr/0072-local-repair-evidence.md)。

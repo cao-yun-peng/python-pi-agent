@@ -2,8 +2,6 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict
-import json
 from pathlib import Path
 from typing import Protocol
 
@@ -19,7 +17,8 @@ from .contracts import (
     TestEvidence,
     Phase,
 )
-from .executor import RepairBudget, ToolPolicyDenied, ToolUnavailable
+from .review import FreshVerifierReviewer, evidence_summary
+from .executor import RepairBudgetTracker, ToolPolicyDenied, ToolUnavailable
 from .patch_checks import validate_patch_scope
 from .journal import Journal, RunEvent
 
@@ -114,14 +113,20 @@ class RepairWorkflow:
         checks: Checks,
         reviewer: Reviewer,
         *,
-        budget: RepairBudget | None = None,
+        budget: RepairBudgetTracker | None = None,
     ):
         self.repair = repair
         self.checks = checks
         self.reviewer = reviewer
+        if isinstance(reviewer, FreshVerifierReviewer):
+            if budget is not None and reviewer.budget is not budget:
+                raise ValueError("reviewer must share the workflow budget")
+            budget = reviewer.budget
         self.budget = budget
 
     async def run(self, ticket: RepairTicket, path: Path) -> RunEvent:
+        if self.budget is not None and self.budget.ticket != ticket:
+            raise ValueError("budget belongs to a different ticket")
         with path.open("x", encoding="utf-8") as stream:
             log = Journal(ticket, stream)
             try:
@@ -172,6 +177,8 @@ class RepairWorkflow:
         while True:
             feedback = ""
             diff = await self.repair(prompt)
+            if self.budget is not None and self.budget.exhausted:
+                return log.emit("budget_exhausted")
             try:
                 patch = PatchCandidate.from_diff(log.current.attempt, diff)
             except ValueError:
@@ -204,7 +211,7 @@ class RepairWorkflow:
                     review = await self.reviewer.verify(
                         task_description=ticket.prompt,
                         patch=patch.diff,
-                        deterministic_evidence=json.dumps(asdict(tests)),
+                        deterministic_evidence=evidence_summary(patch, tests),
                     )
                     if self.budget is not None and self.budget.exhausted:
                         return log.emit("budget_exhausted")

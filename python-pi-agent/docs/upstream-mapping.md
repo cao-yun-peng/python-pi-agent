@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+P0.4 继续沿用下文 P0.3 所列 Pi agentLoop 边界。在循环外组合本地 FreshContextVerifier 和模型派发钩子，借鉴 DeepSeek Harness 显式组装能力的思路。按工单计数与逐轮质检文件属于本项目应用层约定，见[教程](../tutorials/72-fresh-repair.md)。
+
 [ADR 0073](adr/0073-acceptance-profile.md) 的验收配置和 Git 失败分类延续本项目应用层策略。未改变 Pi 会话循环的对照边界，也不依赖上游提供同名框架适配器。
 
 P0.3 延续 Pi `56b25ff4ebbd8a119ef9185447c7b2416059dbcb` 的 `packages/agent/src/agent-loop.ts` 中 `agentLoop` 边界。本地门禁与测试适配器沿用 DeepSeek Harness 的显式能力接缝思路。补丁、提交和套件的证据关联为本项目应用层设计，见[第 71 章](../tutorials/71-local-red-green.md)。

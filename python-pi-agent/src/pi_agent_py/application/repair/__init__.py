@@ -13,7 +13,8 @@ from .contracts import (
     TestEvidence,
     parse_patch_metadata,
 )
-from .executor import RepairBudget
+from .executor import RepairBudget, RepairBudgetTracker
+from .review import FreshVerifierReviewer
 from .git_workspace import GitCommandError, PatchApplyError
 from .patch_checks import validate_patch_scope
 from .testing import LocalPythonTestRunner
@@ -31,6 +32,8 @@ __all__ = [
     "ProfiledChecks",
     "ReproductionResult",
     "RepairBudget",
+    "RepairBudgetTracker",
+    "FreshVerifierReviewer",
     "parse_patch_metadata",
     "validate_patch_scope",
     "PatchCandidate",

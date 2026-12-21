@@ -8,11 +8,9 @@ from typing import Literal
 
 from pi_agent_py.api import (
     AgentComponents,
-    AgentSession,
     DeclaredSideEffectGate,
     EditTool,
     Finish,
-    InMemorySessionStore,
     Message,
     ReadTool,
     StaticApprovalPolicy,
@@ -23,7 +21,8 @@ from pi_agent_py.application.repair import (
     PARSER_V1,
     AcceptanceProfile,
     LocalPythonTestRunner,
-    RepairBudget,
+    FreshVerifierReviewer,
+    RepairBudgetTracker,
     RepairTicket,
     RepairWorkflow,
     RunEvent,
@@ -31,11 +30,10 @@ from pi_agent_py.application.repair import (
 )
 from pi_agent_py.application.repair.executor import SessionRepairExecutor
 from pi_agent_py.application.repair.git_workspace import temporary_parser_repo
-from pi_agent_py.application.supervision.verification import FreshContextVerifier
 from pi_agent_py.testing import FakeProvider, FakeResponse
 
 
-def scripted_builder() -> FakeProvider:
+def scripted_builder(*, review_rework: bool = False) -> FakeProvider:
     steps: list[FakeResponse] = []
     edits = (
         (
@@ -44,6 +42,14 @@ def scripted_builder() -> FakeProvider:
         ),
         ("return 'none'", "return ''"),
     )
+    if review_rework:
+        edits = (
+            (
+                "    return value.strip()",
+                "    if value is None:\n        return ''\n    return value.strip(' ')",
+            ),
+            ("value.strip(' ')", "value.strip()"),
+        )
     for number, (old, new) in enumerate(edits, 1):
         steps.append(
             [
@@ -58,6 +64,12 @@ def scripted_builder() -> FakeProvider:
             replacement: str = new,
             attempt: int = number,
         ) -> list[ToolCall | Finish]:
+            if review_rework and attempt == 2:
+                feedback = next(
+                    m.content for m in reversed(messages) if m.role == "user"
+                )
+                if "Restore strip()" not in feedback:
+                    raise ValueError("missing whitespace review feedback")
             message = messages[-1]
             meta = message.structured_content
             if (
@@ -84,10 +96,34 @@ def scripted_builder() -> FakeProvider:
     return FakeProvider(steps)
 
 
+def scripted_review(messages: tuple[Message, ...]) -> list[TextDelta | Finish]:
+    diff = (
+        messages[-1]
+        .content.partition("## Candidate Patch")[2]
+        .partition("```\n\n##")[0]
+    )
+    defects = []
+    if "+    return value.strip(' ')" in diff:
+        defects.append(
+            "strip(' ') leaves tabs and newlines. Restore strip() for all whitespace."
+        )
+    verdict = {
+        "accepted": not defects,
+        "review_ready": not defects,
+        "defects": defects,
+        "summary": "Whitespace regression"
+        if defects
+        else "Whitespace handling preserved",
+    }
+    return [TextDelta(json.dumps(verdict)), Finish("stop")]
+
+
 async def run_demo(
     output: Path,
     framework: Literal["unittest", "pytest"] = "unittest",
     *,
+    review_rework: bool = False,
+    max_model_requests: int = 30,
     profile: AcceptanceProfile = PARSER_V1,
 ) -> RunEvent:
     output.mkdir(exist_ok=False)
@@ -96,14 +132,18 @@ async def run_demo(
             "BUG-001",
             "normalize(None) raises AttributeError",
             repo.base_commit,
-            ("Return empty text for None", "Preserve string normalization"),
+            (
+                "Return empty text for None",
+                "Preserve stripping of all whitespace, including tabs and newlines",
+            ),
             allowed_paths=("src/",),
             protected_paths=("tests/",),
+            max_model_requests=max_model_requests,
             acceptance_profile=profile.name,
         )
-        budget = RepairBudget(ticket)
+        budget = RepairBudgetTracker(ticket)
         components = AgentComponents(
-            provider=budget.bind(scripted_builder()),
+            provider=scripted_builder(review_rework=review_rework),
             tools=(ReadTool(repo), EditTool(repo)),
             approval_policy=StaticApprovalPolicy(
                 True, reason="Disposable parser fixture only"
@@ -112,19 +152,12 @@ async def run_demo(
                 allowed_side_effects=("read", "write")
             ),
         )
-        verdict = json.dumps(
-            {"accepted": True, "review_ready": True, "defects": [], "summary": "OK"}
+        reviewer = FreshVerifierReviewer(
+            FakeProvider([scripted_review, scripted_review]), output, budget
         )
-        reviewer = FreshContextVerifier(
-            components.replace(
-                provider=budget.bind(
-                    FakeProvider([[TextDelta(verdict), Finish("stop")]])
-                )
-            )
-        )
-        session = AgentSession("parser-builder", InMemorySessionStore(), components)
-        try:
-            executor = SessionRepairExecutor(session, repo, output)
+        async with SessionRepairExecutor.budgeted(
+            components, repo, output, budget
+        ) as executor:
             checks = LocalPythonTestRunner(
                 repo, output, framework=framework, profile=profile
             )
@@ -133,8 +166,6 @@ async def run_demo(
             if result.state == State.READY_FOR_REVIEW:
                 executor.publish(result)
             return result
-        finally:
-            await session.close()
 
 
 if __name__ == "__main__":
@@ -143,6 +174,15 @@ if __name__ == "__main__":
     parser.add_argument(
         "--framework", choices=("unittest", "pytest"), default="unittest"
     )
+    parser.add_argument("--review-rework", action="store_true")
+    parser.add_argument("--max-model-requests", type=int, default=30)
     args = parser.parse_args()
-    final = asyncio.run(run_demo(args.output, args.framework))
+    final = asyncio.run(
+        run_demo(
+            args.output,
+            args.framework,
+            review_rework=args.review_rework,
+            max_model_requests=args.max_model_requests,
+        )
+    )
     print(final.state, final.reason, final.attempt)

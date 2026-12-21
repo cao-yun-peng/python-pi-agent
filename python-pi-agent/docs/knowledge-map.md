@@ -1,5 +1,7 @@
 # Knowledge Map
 
+P0.4 见[适配器](../src/pi_agent_py/application/repair/review.py)和[离线演示](../tutorials/72-fresh-repair.md)。掌握标准是能按补丁摘要关联测试与质检，区分可返工缺陷、质检故障及全局预算耗尽。演示已覆盖双轮修改，专项测试由测试人员负责。
+
 验收套件配置与框架一致性见 [ADR 0073](adr/0073-acceptance-profile.md) 和[示例 75](../examples/75_local_red_green.py)。应能解释相同数量但不同 ID 的证据为何无效，以及配置调整如何使旧摘要失效。静态检查覆盖，双框架运行验证待完成。
 
 P0.3 的[本地执行器](../src/pi_agent_py/application/repair/testing.py)和[门禁](../src/pi_agent_py/application/repair/patch_checks.py)配合[第 71 章](../tutorials/71-local-red-green.md)与[示例 75](../examples/75_local_red_green.py)。掌握标准是能识别零用例、过期摘要与受保护路径，并解释修复和回归的区别。运行验证待完成。
