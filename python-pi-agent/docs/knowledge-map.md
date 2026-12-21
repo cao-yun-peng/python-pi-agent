@@ -1,5 +1,7 @@
 # Knowledge Map
 
+P0.5 见[判分器](../src/pi_agent_py/application/repair/grading.py)、[产物管理](../src/pi_agent_py/application/repair/artifacts.py)和[第 73 章](../tutorials/73-independent-grade.md)。掌握标准是解释 T20、隐藏用例拒绝、Docker 故障和报告丢失的区别。已运行本地示例，专项测试和官方判分待验证。
+
 P0.4 见[适配器](../src/pi_agent_py/application/repair/review.py)和[离线演示](../tutorials/72-fresh-repair.md)。掌握标准是能按补丁摘要关联测试与质检，区分可返工缺陷、质检故障及全局预算耗尽。演示已覆盖双轮修改，专项测试由测试人员负责。
 
 验收套件配置与框架一致性见 [ADR 0073](adr/0073-acceptance-profile.md) 和[示例 75](../examples/75_local_red_green.py)。应能解释相同数量但不同 ID 的证据为何无效，以及配置调整如何使旧摘要失效。静态检查覆盖，双框架运行验证待完成。

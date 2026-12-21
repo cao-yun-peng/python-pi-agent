@@ -105,6 +105,8 @@ print(json.dumps({'exit_code': process.returncode, 'timed_out': timed_out,
 
 def default_swebench_image(instance_id: str) -> str:
     """Derive standard SWE-bench x86_64 Docker image name when dataset omits it."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+-[0-9]+", instance_id):
+        raise ValueError("invalid SWE-bench instance_id")
     compat = instance_id.replace("__", "_1776_")
     return f"docker.io/swebench/sweb.eval.x86_64.{compat}:latest".lower()
 
@@ -118,7 +120,8 @@ class CodingTask:
     image: str
 
     def __post_init__(self) -> None:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+-[0-9]+", self.instance_id):
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,199}", self.instance_id)
+                or self.instance_id.endswith(".")):
             raise ValueError("invalid instance_id")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.repo):
             raise ValueError("invalid repository")

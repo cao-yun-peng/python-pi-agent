@@ -1,5 +1,7 @@
 # Learning Path
 
+完成独立质检后按[第 73 章](../tutorials/73-independent-grade.md)重建一次最终验收的证据链，指出哪些文件能证明通过，哪些只证明提交过补丁。
+
 完成第 71 章后运行[独立质检与预算](../tutorials/72-fresh-repair.md)。对照两轮 review.json，解释为什么卫生检查和已有测试都通过，仍需要第二次编辑。
 
 阅读[第 71 章验收配置](../tutorials/71-local-red-green.md)，推演同数量替换一个必需用例为什么应被拒绝，再区分 Git 预检失败与写入失败。

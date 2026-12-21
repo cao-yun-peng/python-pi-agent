@@ -1,6 +1,10 @@
 """Offline single-ticket repair application."""
 
+from .artifacts import RepairArtifacts
+from .grading import DockerRepairEnvironment, LocalCleanGrader, SWEbenchGraderAdapter
 from .contracts import (
+    GradeSpec,
+    IndependentGrader,
     PARSER_V1,
     AcceptanceProfile,
     Checks,
@@ -23,6 +27,12 @@ from .workflow import RepairWorkflow, Reviewer, StrictAcceptancePolicy
 
 __all__ = [
     "AcceptanceProfile",
+    "GradeSpec",
+    "IndependentGrader",
+    "RepairArtifacts",
+    "DockerRepairEnvironment",
+    "LocalCleanGrader",
+    "SWEbenchGraderAdapter",
     "PARSER_V1",
     "GitCommandError",
     "PatchApplyError",

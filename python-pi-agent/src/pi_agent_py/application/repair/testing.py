@@ -1,5 +1,6 @@
 """Local execution for the trusted teaching fixture only, not a security sandbox."""
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
@@ -114,22 +115,30 @@ def _classify(
     return "test_invalid"
 
 
-def _suite_hash(root: Path, profile: AcceptanceProfile) -> str:
+def _suite_hash(
+    root: Path, profile: AcceptanceProfile, extra: Mapping[str, bytes] | None = None
+) -> str:
     digest = sha256()
     policy = asdict(profile)
     policy["regression_ids"] = sorted(profile.regression_ids)
     policy["expected_exceptions"] = sorted(profile.expected_exceptions)
     digest.update(json.dumps(policy, sort_keys=True).encode("utf-8"))
     for name in profile.files:
-        path = root / name
-        if path.is_symlink() or not path.is_file():
-            raise ValueError("invalid test file")
-        digest.update(name.encode() + b"\0" + sha256(path.read_bytes()).digest())
+        if extra and name in extra:
+            data = extra[name]
+        else:
+            path = root / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("invalid test file")
+            data = path.read_bytes()
+        digest.update(name.encode() + b"\0" + sha256(data).digest())
     return digest.hexdigest()
 
 
 class LocalPythonTestRunner:
     """One runner per ticket. Pin the committed suite before applying any patch."""
+
+    independent = False
 
     def __init__(
         self,
@@ -164,8 +173,17 @@ class LocalPythonTestRunner:
         return await self._run(ticket, patch, "verify")
 
     async def grade(self, ticket: RepairTicket, patch: PatchCandidate) -> TestEvidence:
-        # The same trusted suite in a fresh tree, not a hidden external grader.
+        # _prepare selects the public snapshot or independent final checkout.
         return await self._run(ticket, patch, "grade")
+
+    async def _prepare(
+        self, root: Path, patch: PatchCandidate, phase: Phase
+    ) -> AcceptanceProfile:
+        await self.workspace.snapshot(root, patch.diff, profile=self.profile)
+        return self.profile
+
+    def _expected_suite(self, phase: Phase) -> str:
+        return self.suite_sha256
 
     async def _run(
         self, ticket: RepairTicket, patch: PatchCandidate, phase: Phase
@@ -177,7 +195,7 @@ class LocalPythonTestRunner:
             else Path("baseline" if phase == "reproduce" else "final")
         )
         folder = self.output / relative
-        folder.mkdir(parents=True, exist_ok=True)
+        profile = self.profile
         counts = _Counts()
         code = None
         raw = ""
@@ -200,11 +218,11 @@ class LocalPythonTestRunner:
                     raise ValueError("unverified candidate")
             with TemporaryDirectory(prefix="repair-check-") as tmp:
                 root = Path(tmp).resolve()
-                await self.workspace.snapshot(root, patch.diff, profile=self.profile)
-                suite = _suite_hash(root, self.profile)
+                profile = await self._prepare(root, patch, phase)
+                suite = _suite_hash(root, profile)
                 if phase == "reproduce":
                     self.suite_sha256 = suite
-                if suite != self.suite_sha256:
+                if suite != self._expected_suite(phase):
                     raise ValueError("changed suite")
                 env = minimal_environment()
                 env.update(
@@ -228,14 +246,18 @@ class LocalPythonTestRunner:
                 )
                 raw = result.stdout + "\n" + result.stderr
                 code = result.code
-                if result.truncated or _suite_hash(root, self.profile) != suite:
+                if result.truncated or _suite_hash(root, profile) != suite:
                     raise ValueError("unreliable test record")
                 counts = _results(root)
-                outcome = _classify(phase, code, counts, self.profile)
+                outcome = _classify(phase, code, counts, profile)
         except TimeoutError:
             outcome = "timeout"
         except PatchApplyError:
-            outcome = "test_invalid"
+            if phase == "grade":
+                suite = self._expected_suite(phase)
+                outcome = "apply_failed"
+            else:
+                outcome = "test_invalid"
         except (OSError, SandboxUnavailableError):
             outcome = "environment_error"
         except (ValueError, KeyError, TypeError):
@@ -266,10 +288,15 @@ class LocalPythonTestRunner:
             code,
             int((monotonic() - start) * 1000),
             summary[:500],
-            (relative / "tests.log").as_posix(),
-            acceptance_profile=self.profile.name,
+            None
+            if phase == "grade" and self.independent
+            else (relative / "tests.log").as_posix(),
+            acceptance_profile=profile.name,
             case_ids=counts.case_ids,
         )
+        if self.independent and phase == "grade":
+            return evidence
+        folder.mkdir(parents=True, exist_ok=True)
         (folder / "tests.log").write_text(raw, encoding="utf-8")
         (folder / "tests.json").write_text(
             json.dumps(asdict(evidence), indent=2), encoding="utf-8"

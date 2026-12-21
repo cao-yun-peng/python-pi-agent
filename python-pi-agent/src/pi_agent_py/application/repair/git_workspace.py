@@ -35,7 +35,7 @@ class GitCommandError(OSError):
 
 
 class PatchApplyError(GitCommandError):
-    """A complete git apply --check rejected this candidate."""
+    """Git rejected the patch during preflight or indexed application."""
 
 
 def minimal_environment() -> dict[str, str]:
@@ -75,8 +75,25 @@ async def _git(root: Path, *args: str, stdin: bytes | None = None) -> str:
     if result.code or result.truncated:
         if (
             args[0] == "apply"
-            and "--check" in args
-            and result.code == 1
+            and ("--check" in args or "--index" in args)
+            and (
+                result.code == 1
+                or (
+                    "--index" in args
+                    and result.code == 128
+                    and any(
+                        label in result.stderr
+                        for label in (
+                            "corrupt patch",
+                            "No valid patches",
+                            "unrecognized input",
+                            "patch fragment without header",
+                            "invalid path",
+                            "patch with only garbage",
+                        )
+                    )
+                )
+            )
             and not result.truncated
         ):
             raise PatchApplyError(args[0], result.code)

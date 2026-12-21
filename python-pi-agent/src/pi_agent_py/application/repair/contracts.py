@@ -163,6 +163,7 @@ Outcome = Literal[
     "failed",
     "environment_error",
     "test_invalid",
+    "apply_failed",
     "timeout",
 ]
 
@@ -254,6 +255,23 @@ class TestEvidence:
             and self.executed > 0
             and type(self.passed) is bool
         )
+
+
+@dataclass(frozen=True, slots=True)
+class GradeSpec:
+    suite_sha256: str
+    profile: str
+    case_ids: tuple[str, ...]
+
+
+@runtime_checkable
+class IndependentGrader(Protocol):
+    @property
+    def grade_spec(self) -> GradeSpec: ...
+
+    async def grade(
+        self, ticket: RepairTicket, patch: PatchCandidate
+    ) -> TestEvidence: ...
 
 
 class Checks(Protocol):

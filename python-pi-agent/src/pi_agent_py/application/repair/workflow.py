@@ -1,13 +1,19 @@
 """Bounded orchestrator above the existing builder session and fresh verifier."""
 
 import asyncio
+from contextlib import AsyncExitStack
+from dataclasses import asdict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Protocol
 
 from ...errors import AgentLoopLimitError, SandboxUnavailableError
 from ..supervision.verification import VerifierVerdict
+from .artifacts import RepairArtifacts
+from .grading import DockerRepairEnvironment
 from .contracts import (
+    GradeSpec,
+    IndependentGrader,
     Checks,
     PatchCandidate,
     ProfiledChecks,
@@ -81,15 +87,34 @@ class StrictAcceptancePolicy:
         *,
         base_commit: str,
         suite_sha256: str | None,
+        grade_spec: GradeSpec | None = None,
     ) -> str:
-        if (
+        expected = grade_spec.suite_sha256 if grade_spec else suite_sha256
+        if not _bound(tests, patch, "verify", base_commit, suite_sha256):
+            return "invalid_grade"
+        if grade.outcome == "apply_failed":
+            if (
+                grade.phase == "grade"
+                and grade.patch_sha256 == patch.sha256
+                and grade.base_commit == base_commit
+                and grade.suite_sha256 == expected
+                and not grade.passed
+                and grade.executed == 0
+            ):
+                return "grade_failed"
+            return "invalid_grade"
+        if grade_spec is not None:
+            if (
+                grade.acceptance_profile != grade_spec.profile
+                or grade.case_ids != grade_spec.case_ids
+            ):
+                return "invalid_grade"
+        elif (
             tests.acceptance_profile != grade.acceptance_profile
             or tests.case_ids != grade.case_ids
         ):
             return "invalid_grade"
-        if not _bound(tests, patch, "verify", base_commit, suite_sha256) or not _bound(
-            grade, patch, "grade", base_commit, suite_sha256
-        ):
+        if not _bound(grade, patch, "grade", base_commit, expected):
             return "invalid_grade"
         if (
             tests.passed
@@ -114,9 +139,15 @@ class RepairWorkflow:
         reviewer: Reviewer,
         *,
         budget: RepairBudgetTracker | None = None,
+        grader: IndependentGrader | None = None,
+        environment: DockerRepairEnvironment | None = None,
     ):
+        self.environment = environment
         self.repair = repair
         self.checks = checks
+        self.grader = grader or (
+            checks if isinstance(checks, IndependentGrader) else None
+        )
         self.reviewer = reviewer
         if isinstance(reviewer, FreshVerifierReviewer):
             if budget is not None and reviewer.budget is not budget:
@@ -124,22 +155,52 @@ class RepairWorkflow:
             budget = reviewer.budget
         self.budget = budget
 
-    async def run(self, ticket: RepairTicket, path: Path) -> RunEvent:
+    async def run(self, ticket: RepairTicket, path: Path | RepairArtifacts) -> RunEvent:
+        if isinstance(path, RepairArtifacts):
+            if ticket != path.ticket:
+                raise ValueError("wrong run directory")
+            return await self._run(ticket, path.root / "workflow.jsonl", path)
+        return await self._run(ticket, path, None)
+
+    async def _run(
+        self, ticket: RepairTicket, path: Path, artifacts: RepairArtifacts | None
+    ) -> RunEvent:
         if self.budget is not None and self.budget.ticket != ticket:
             raise ValueError("budget belongs to a different ticket")
-        with path.open("x", encoding="utf-8") as stream:
-            log = Journal(ticket, stream)
+        stream = path.open("x", encoding="utf-8")
+        log: Journal | None = None
+        try:
+            log = Journal(
+                ticket,
+                stream,
+                run_id=artifacts.run_id if artifacts else None,
+                report_errors=artifacts.report_errors if artifacts else None,
+            )
             try:
                 async with asyncio.timeout(ticket.timeout_seconds):
-                    return await self._execute(ticket, log)
+                    async with AsyncExitStack() as resources:
+                        if self.environment:
+                            task = self.environment.task
+                            if (
+                                task.base_commit != ticket.base_commit
+                                or task.instance_id != ticket.ticket_id
+                            ):
+                                return log.emit("environment_error")
+                            await resources.enter_async_context(self.environment)
+                        return await self._execute(ticket, log, artifacts, resources)
             except asyncio.CancelledError:
-                log.emit("cancel")
+                if not log.current.settled:
+                    log.emit("cancel")
                 raise
             except TimeoutError:
-                return log.emit("timeout")
+                return log.current if log.current.settled else log.emit("timeout")
             except ToolPolicyDenied:
                 return log.emit("policy_denied")
             except (ToolUnavailable, SandboxUnavailableError):
+                if log.current.settled:
+                    if artifacts:
+                        artifacts.report_errors.append("Docker cleanup failed")
+                    return log.current
                 return log.emit("environment_error")
             except AgentLoopLimitError:
                 return log.emit("budget_exhausted")
@@ -149,10 +210,38 @@ class RepairWorkflow:
                 log.emit("error")
                 raise
 
-    async def _execute(self, ticket: RepairTicket, log: Journal) -> RunEvent:
+        finally:
+            terminal = log.current if log and log.current.settled else None
+            try:
+                stream.close()
+            except OSError as exc:
+                if not artifacts or not terminal:
+                    raise
+                artifacts.report_errors.append(
+                    f"workflow.jsonl close: {type(exc).__name__}"
+                )
+
+            if artifacts and terminal:
+                artifacts.finish(terminal, self.budget.used if self.budget else None)
+
+    async def _execute(
+        self,
+        ticket: RepairTicket,
+        log: Journal,
+        artifacts: RepairArtifacts | None,
+        resources: AsyncExitStack,
+    ) -> RunEvent:
         log.emit("prepare")
         log.emit("start")
         reproduced = await self.checks.reproduce(ticket)
+        if artifacts:
+            baseline = getattr(self.checks, "baseline", None)
+            artifacts.report(
+                "baseline/reproduction.json",
+                asdict(baseline)
+                if isinstance(baseline, TestEvidence)
+                else {"result": reproduced},
+            )
         suite: str | None = None
         if isinstance(reproduced, ReproductionResult):
             if reproduced != ReproductionResult.REPRODUCED:
@@ -171,6 +260,7 @@ class RepairWorkflow:
         elif not reproduced:
             return log.emit("not_reproduced")
 
+        grade_spec = self.grader.grade_spec if self.grader else None
         log.emit("reproduced")
         seen: set[str] = set()
         prompt = ticket.prompt
@@ -186,6 +276,8 @@ class RepairWorkflow:
             scope = validate_patch_scope(patch, ticket)
             if scope.state == State.POLICY_DENIED:
                 return log.emit("policy_denied")
+            if artifacts:
+                artifacts.record_patch(patch)
             if not patch.diff.strip():
                 log.emit("empty_patch")
             elif patch.sha256 in seen:
@@ -199,6 +291,8 @@ class RepairWorkflow:
                 seen.add(patch.sha256)
                 log.emit("submitted", patch.sha256)
                 tests = await self.checks.test(ticket, patch)
+                if artifacts:
+                    artifacts.record_checks(patch, tests)
                 if tests.outcome in ("timeout", "environment_error"):
                     return log.emit(tests.outcome)
                 if not _bound(tests, patch, "verify", ticket.base_commit, suite):
@@ -213,13 +307,25 @@ class RepairWorkflow:
                         patch=patch.diff,
                         deterministic_evidence=evidence_summary(patch, tests),
                     )
+                    if artifacts:
+                        artifacts.record_review(patch, review)
                     if self.budget is not None and self.budget.exhausted:
                         return log.emit("budget_exhausted")
                     if review.verification_error:
                         return log.emit("unavailable")
                     if review.accepted and review.review_ready and not review.defects:
                         log.emit("approved")
-                        grade = await self.checks.grade(ticket, patch)
+                        await resources.aclose()
+                        if artifacts:
+                            try:
+                                patch = artifacts.stage_final(patch)
+                            except ValueError:
+                                return log.emit("invalid_grade")
+                            except OSError:
+                                return log.emit("environment_error")
+                        grade = await (self.grader or self.checks).grade(ticket, patch)
+                        if artifacts:
+                            artifacts.grade = grade
                         if grade.outcome in ("timeout", "environment_error"):
                             return log.emit(grade.outcome)
                         return log.emit(
@@ -230,6 +336,7 @@ class RepairWorkflow:
                                 grade,
                                 base_commit=ticket.base_commit,
                                 suite_sha256=suite,
+                                grade_spec=grade_spec,
                             )
                         )
                     log.emit("defects")

@@ -64,6 +64,10 @@ class RunEvent:
     patch_sha256: str | None = None
     schema_version: int = 1
 
+    @property
+    def settled(self) -> bool:
+        return self.state not in _EDGES
+
     def advance(self, reason: str, digest: str | None = None) -> "RunEvent":
         if self.state not in _EDGES:
             raise ValueError("already settled")
@@ -92,16 +96,32 @@ class RunEvent:
 
 
 class Journal:
-    def __init__(self, ticket: RepairTicket, stream: TextIO):
+    def __init__(
+        self,
+        ticket: RepairTicket,
+        stream: TextIO,
+        *,
+        run_id: str | None = None,
+        report_errors: list[str] | None = None,
+    ):
         self.stream = stream
+        self.report_errors = report_errors
         self.current = RunEvent(
-            ticket.ticket_id, uuid4().hex, ticket.base_commit, ticket.max_rework_rounds
+            ticket.ticket_id,
+            run_id or uuid4().hex,
+            ticket.base_commit,
+            ticket.max_rework_rounds,
         )
         self._write(self.current)
 
     def emit(self, reason: str, digest: str | None = None) -> RunEvent:
         event = self.current.advance(reason, digest)
-        self._write(event)
+        try:
+            self._write(event)
+        except OSError as exc:
+            if not event.settled or self.report_errors is None:
+                raise
+            self.report_errors.append(f"workflow.jsonl: {type(exc).__name__}")
         self.current = event
         return event
 

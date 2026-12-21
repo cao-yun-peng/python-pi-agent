@@ -15,6 +15,7 @@ from ...providers.dispatch import bind_model_dispatch
 from ...runtime.components import AgentComponents
 from ...runtime.session import AgentSession
 from ...storage.memory import InMemorySessionStore
+from .artifacts import RepairArtifacts
 from .contracts import RepairTicket, State
 from .journal import RunEvent
 
@@ -72,10 +73,16 @@ class PatchSource(Protocol):
 class SessionRepairExecutor:
     """Caller owns the session and workspace. Only Git provides candidate bytes."""
 
-    def __init__(self, session: AgentSession, workspace: PatchSource, output: Path):
+    def __init__(
+        self,
+        session: AgentSession,
+        workspace: PatchSource,
+        output: Path | RepairArtifacts,
+    ):
         self.session = session
         self.workspace = workspace
-        self.output = output
+        self.layout = isinstance(output, RepairArtifacts)
+        self.output = output.root if isinstance(output, RepairArtifacts) else output
         self.attempt = 0
 
     @classmethod
@@ -84,7 +91,7 @@ class SessionRepairExecutor:
         cls,
         components: AgentComponents,
         workspace: PatchSource,
-        output: Path,
+        output: Path | RepairArtifacts,
         budget: RepairBudgetTracker,
     ) -> AsyncIterator["SessionRepairExecutor"]:
         """Own one builder session across every revision of this ticket."""
@@ -102,13 +109,34 @@ class SessionRepairExecutor:
         self.attempt += 1
         result = await self.session.run(prompt)
         # Some sessions include earlier turns. Record only this user turn.
+        builder = self.output / "builder"
+        builder.mkdir(exist_ok=True)
+        turn = []
         current = []
         for message in reversed(result.messages):
+            turn.append(message)
             if message.role == "user":
                 break
             if message.role == "tool":
                 current.append(message)
-        with (self.output / "tools.jsonl").open("a", encoding="utf-8") as stream:
+        with (builder / "session.jsonl").open("a", encoding="utf-8") as session_log:
+            for entry in reversed(turn):
+                session_log.write(
+                    json.dumps(
+                        {
+                            "attempt": self.attempt,
+                            "role": entry.role,
+                            "tool_calls": [call.name for call in entry.tool_calls],
+                            "tool": entry.tool_name,
+                            "error": entry.is_error,
+                        }
+                    )
+                    + "\n"
+                )
+        trace_path = (
+            builder / "trace.jsonl" if self.layout else self.output / "tools.jsonl"
+        )
+        with trace_path.open("a", encoding="utf-8") as trace:
             for message in reversed(current):
                 meta = message.structured_content
                 event = {
@@ -117,7 +145,7 @@ class SessionRepairExecutor:
                     "error": message.is_error,
                     "version": meta.get("version") if isinstance(meta, dict) else None,
                 }
-                stream.write(json.dumps(event) + "\n")
+                trace.write(json.dumps(event) + "\n")
         # Only a later successful invocation of the same tool on the same path
         # can clear a fatal error. An unrelated read cannot clear a denied edit.
         paths = {
@@ -164,6 +192,8 @@ class SessionRepairExecutor:
             patch = await self.workspace.export_patch()
         except OSError as exc:
             raise ToolUnavailable("patch export failed") from exc
+        if self.layout:
+            return patch
         with (self.output / f"attempt-{self.attempt:02}.diff").open("xb") as artifact:
             artifact.write(patch.encode("utf-8"))
         return patch
@@ -172,9 +202,16 @@ class SessionRepairExecutor:
         """Promote only the exact bytes that reached the final accepted state."""
         if result.state != State.READY_FOR_REVIEW or result.attempt != self.attempt:
             raise ValueError("no accepted candidate")
-        data = (self.output / f"attempt-{result.attempt:02}.diff").read_bytes()
+        source = (
+            self.output / "final" / "patch.diff"
+            if self.layout
+            else self.output / f"attempt-{result.attempt:02}.diff"
+        )
+        data = source.read_bytes()
         if sha256(data).hexdigest() != result.patch_sha256:
             raise ValueError("candidate changed after acceptance")
+        if self.layout:
+            return source
         path = self.output / "patch.diff"
         with path.open("xb") as stream:
             stream.write(data)

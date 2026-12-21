@@ -1,5 +1,7 @@
 # Upstream Mapping
 
+P0.5 仍在 Pi agentLoop 之外组装策略，沿用下文 P0.3 的源码对照。独立判分复用本仓库 application/evaluation/docker.py 的 DockerTaskEnvironment 及 batch.py 的 OfficialGrader。GradeSpec 和分离报告错误的设计由本项目定义，见 [ADR 0074](adr/0074-independent-repair-grade.md)。
+
 P0.4 继续沿用下文 P0.3 所列 Pi agentLoop 边界。在循环外组合本地 FreshContextVerifier 和模型派发钩子，借鉴 DeepSeek Harness 显式组装能力的思路。按工单计数与逐轮质检文件属于本项目应用层约定，见[教程](../tutorials/72-fresh-repair.md)。
 
 [ADR 0073](adr/0073-acceptance-profile.md) 的验收配置和 Git 失败分类延续本项目应用层策略。未改变 Pi 会话循环的对照边界，也不依赖上游提供同名框架适配器。
