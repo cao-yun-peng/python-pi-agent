@@ -5,7 +5,7 @@ from contextlib import AsyncExitStack
 from dataclasses import asdict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from ...errors import AgentLoopLimitError, SandboxUnavailableError
 from ..supervision.verification import VerifierVerdict
@@ -33,6 +33,11 @@ class Reviewer(Protocol):
     async def verify(
         self, *, task_description: str, patch: str, deterministic_evidence: str
     ) -> VerifierVerdict: ...
+
+
+@runtime_checkable
+class _StatefulChecks(Protocol):
+    def evidence_key(self, patch: PatchCandidate) -> str: ...
 
 
 def _bound(
@@ -273,7 +278,7 @@ class RepairWorkflow:
 
         grade_spec = self.grader.grade_spec if self.grader else None
         log.emit(enter_reason)
-        seen: set[str] = set()
+        seen: set[tuple[str, str]] = set()
         prompt = ticket.prompt
         while True:
             feedback = ""
@@ -289,17 +294,27 @@ class RepairWorkflow:
                 return log.emit("policy_denied")
             if artifacts:
                 artifacts.record_patch(patch)
+            evidence_key = (
+                "hygiene"
+                if scope.state == State.REWORKING
+                else (
+                    self.checks.evidence_key(patch)
+                    if isinstance(self.checks, _StatefulChecks)
+                    else ""
+                )
+            )
+            submission_key = (patch.sha256, evidence_key)
             if not patch.diff.strip():
                 log.emit("empty_patch")
-            elif patch.sha256 in seen:
+            elif submission_key in seen:
                 return log.emit("repeated_patch", patch.sha256)
             elif scope.state == State.REWORKING:
-                seen.add(patch.sha256)
+                seen.add(submission_key)
                 log.emit("submitted", patch.sha256)
                 log.emit("defects")
                 feedback = scope.feedback
             else:
-                seen.add(patch.sha256)
+                seen.add(submission_key)
                 log.emit("submitted", patch.sha256)
                 tests = await self.checks.test(ticket, patch)
                 if artifacts:

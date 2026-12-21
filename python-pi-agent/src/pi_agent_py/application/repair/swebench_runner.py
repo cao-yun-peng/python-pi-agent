@@ -113,6 +113,14 @@ class SWEbenchContainerChecks:
         self.last_clean = patch
         return True
 
+    def evidence_key(self, patch: PatchCandidate) -> str:
+        if not self.require_self_verify:
+            return ""
+        verified = (
+            self.verifier.snapshot(patch.diff)["current_patch_verified"] is True
+        )
+        return "verified" if verified else "unverified"
+
     def _gate(
         self, ticket: RepairTicket, patch: PatchCandidate, phase: Phase
     ) -> TestEvidence:
