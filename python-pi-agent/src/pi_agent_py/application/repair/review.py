@@ -97,6 +97,7 @@ class FreshVerifierReviewer:
             any(not item.strip() for item in verdict.defects)
             or (verdict.accepted and verdict.defects)
             or (not verdict.accepted and not verdict.defects)
+            or (verdict.accepted != verdict.review_ready)
         ):
             verdict = VerifierVerdict(
                 False,
