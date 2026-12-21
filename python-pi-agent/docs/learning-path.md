@@ -1,5 +1,7 @@
 # Learning Path
 
+阅读[第 71 章验收配置](../tutorials/71-local-red-green.md)，推演同数量替换一个必需用例为什么应被拒绝，再区分 Git 预检失败与写入失败。
+
 完成 Git 补丁导出后阅读[第 71 章](../tutorials/71-local-red-green.md)和[示例 75](../examples/75_local_red_green.py)，解释为什么只有目标用例的指定异常可以证明复现，以及哪些失败可以交给 Builder 返工。
 
 完成第 69 章后运行[示例 74](../examples/74_git_bug_repair.py)，按[第 70 章](../tutorials/70-real-git-repair.md)对照两次 read 与 edit 的版本，解释第二版为什么能独立应用到基础提交。

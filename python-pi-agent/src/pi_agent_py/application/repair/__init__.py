@@ -1,6 +1,8 @@
 """Offline single-ticket repair application."""
 
 from .contracts import (
+    PARSER_V1,
+    AcceptanceProfile,
     Checks,
     PatchCandidate,
     PatchMetadata,
@@ -12,12 +14,17 @@ from .contracts import (
     parse_patch_metadata,
 )
 from .executor import RepairBudget
+from .git_workspace import GitCommandError, PatchApplyError
 from .patch_checks import validate_patch_scope
 from .testing import LocalPythonTestRunner
 from .journal import RunEvent, replay
 from .workflow import RepairWorkflow, Reviewer, StrictAcceptancePolicy
 
 __all__ = [
+    "AcceptanceProfile",
+    "PARSER_V1",
+    "GitCommandError",
+    "PatchApplyError",
     "Checks",
     "LocalPythonTestRunner",
     "PatchMetadata",

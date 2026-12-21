@@ -1,5 +1,7 @@
 # Architecture
 
+工单验收由 [AcceptanceProfile](../src/pi_agent_py/application/repair/contracts.py) 定义用例与异常契约，子进程记录结构化结果，父进程核对配置、套件摘要与用例身份。Git 预检拒绝与环境错误分开处理。见 [ADR 0073](adr/0073-acceptance-profile.md)。
+
 P0.3 在 application/repair 内先核验路径和卫生，再从基础提交构造独立目录执行目标用例与回归套件。RepairBudget 通过现有 dispatch hook 显式共享，TestEvidence 绑定补丁、提交和套件摘要。见 [ADR 0072](adr/0072-local-repair-evidence.md)。
 
 P0.2 将 SessionRepairExecutor.repair 注入原工单流程。临时仓库提供 ReadTool、EditTool 和 PatchSource，模型回复不参与拼接补丁。基线索引检查可应用性，候选摘要决定可交付字节。见 [ADR 0071](adr/0071-disposable-git-repair.md)。

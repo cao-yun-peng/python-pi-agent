@@ -20,6 +20,8 @@ from pi_agent_py.api import (
     ToolCall,
 )
 from pi_agent_py.application.repair import (
+    PARSER_V1,
+    AcceptanceProfile,
     LocalPythonTestRunner,
     RepairBudget,
     RepairTicket,
@@ -83,7 +85,10 @@ def scripted_builder() -> FakeProvider:
 
 
 async def run_demo(
-    output: Path, framework: Literal["unittest", "pytest"] = "unittest"
+    output: Path,
+    framework: Literal["unittest", "pytest"] = "unittest",
+    *,
+    profile: AcceptanceProfile = PARSER_V1,
 ) -> RunEvent:
     output.mkdir(exist_ok=False)
     async with temporary_parser_repo(multi_file=True) as repo:
@@ -94,7 +99,7 @@ async def run_demo(
             ("Return empty text for None", "Preserve string normalization"),
             allowed_paths=("src/",),
             protected_paths=("tests/",),
-            acceptance_profile="parser-v1",
+            acceptance_profile=profile.name,
         )
         budget = RepairBudget(ticket)
         components = AgentComponents(
@@ -120,7 +125,9 @@ async def run_demo(
         session = AgentSession("parser-builder", InMemorySessionStore(), components)
         try:
             executor = SessionRepairExecutor(session, repo, output)
-            checks = LocalPythonTestRunner(repo, output, framework=framework)
+            checks = LocalPythonTestRunner(
+                repo, output, framework=framework, profile=profile
+            )
             workflow = RepairWorkflow(executor.repair, checks, reviewer, budget=budget)
             result = await workflow.run(ticket, output / "workflow.jsonl")
             if result.state == State.READY_FOR_REVIEW:

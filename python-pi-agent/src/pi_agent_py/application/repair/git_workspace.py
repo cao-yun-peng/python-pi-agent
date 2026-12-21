@@ -19,6 +19,23 @@ from ...errors import WorkspaceFileError
 from ...tools.workspace._file_ops import OperationError, prepare_mutation
 from ...tools.workspace.sandbox_backend import project_workspace_text
 from ..evaluation.docker import run_command
+from .contracts import PARSER_V1, AcceptanceProfile
+
+
+class GitCommandError(OSError):
+    """Safe Git diagnostics without repository paths, argv or command output."""
+
+    def __init__(self, command: str, exit_code: int, *, truncated: bool = False):
+        self.command = command
+        self.exit_code = exit_code
+        self.truncated = truncated
+        super().__init__(
+            f"git {command} failed (exit {exit_code}, truncated={truncated})"
+        )
+
+
+class PatchApplyError(GitCommandError):
+    """A complete git apply --check rejected this candidate."""
 
 
 def minimal_environment() -> dict[str, str]:
@@ -56,7 +73,14 @@ async def _git(root: Path, *args: str, stdin: bytes | None = None) -> str:
     )
     result = await run_command(command, 15, stdin=stdin, env=env)
     if result.code or result.truncated:
-        raise OSError(f"fixture git {args[0]} failed or truncated (exit {result.code})")
+        if (
+            args[0] == "apply"
+            and "--check" in args
+            and result.code == 1
+            and not result.truncated
+        ):
+            raise PatchApplyError(args[0], result.code)
+        raise GitCommandError(args[0], result.code, truncated=result.truncated)
     return result.stdout
 
 
@@ -76,33 +100,25 @@ class ParserWorkspace:
 
     @property
     def suite(self) -> tuple[str, ...]:
-        return (
-            ("tests/test_parser.py", "tests/test_regression.py")
-            if self.multi_file
-            else ()
-        )
+        return PARSER_V1.files if self.multi_file else ()
 
-    async def snapshot(self, root: Path, patch: str = "") -> None:
+    async def snapshot(
+        self, root: Path, patch: str = "", *, profile: AcceptanceProfile | None = None
+    ) -> None:
         """Materialize committed files, never a copy of the builder's working tree."""
         await _git(root, "init", "--quiet", "--template=")
-        for name in (self.source, *self.suite):
+        files = profile.files if profile is not None else self.suite
+        for name in (self.source, *files):
             dest = root / name
             dest.parent.mkdir(exist_ok=True)
             data = await _git(self.root, "show", f"{self.base_commit}:{name}")
             dest.write_bytes(data.encode("utf-8"))
         if patch:
-            try:
-                await _git(
-                    root,
-                    "apply",
-                    "--whitespace=nowarn",
-                    "-",
-                    stdin=patch.encode("utf-8"),
-                )
-            except OSError as exc:
-                if "fixture git apply " in str(exc):
-                    raise ValueError("patch does not apply cleanly") from exc
-                raise
+            patch_bytes = patch.encode("utf-8")
+            await _git(
+                root, "apply", "--check", "--whitespace=nowarn", "-", stdin=patch_bytes
+            )
+            await _git(root, "apply", "--whitespace=nowarn", "-", stdin=patch_bytes)
 
     def _read(self, name: str) -> bytes:
         if name != self.source and not (self.expose_tests and name in self.suite):

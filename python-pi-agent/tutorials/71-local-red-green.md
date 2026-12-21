@@ -32,6 +32,23 @@ python examples/75_local_red_green.py --output ../.tmp/parser-p03
 
 检查 workflow.jsonl 中的原因。tests_failed 允许返工。policy_denied、environment_error、timeout、invalid_evidence 和 budget_exhausted 都不会要求模型继续改代码。工具可在同一轮纠正操作；只有同工具、同路径后续成功才清除未解决的致命错误。
 
+## 验收配置与框架一致性
+
+示例 75 将同一份 `PARSER_V1` 同时用于工单和执行器。要更换规则，应用组装时传入不可变的 `AcceptanceProfile`，工单只引用配置名称。字段含义如下。
+
+| 字段 | parser-v1 的配置 |
+| --- | --- |
+| name | parser-v1 |
+| target | test_parser.ParserTests.test_none_input |
+| regression_ids | test_regression.RegressionTests.test_empty 和 test_regression.RegressionTests.test_strip |
+| expected_exceptions | AssertionError、AttributeError |
+
+用例采用 `模块.类.方法` 标识，模块是 tests 目录下的单层 test_*.py 文件。基准阶段只选目标用例。验证与终验会发现配置文件中的其他用例，额外用例也要通过。即使总数仍为 3，漏掉 test_strip 再补一个无关用例也不能通过。增加必需用例只需更新配置与对应的可信套件，执行器没有固定数量上限。
+
+unittest 从结果回调记录异常，pytest 从失败钩子的异常对象取类型。两个驱动把用例 ID、失败类别、跳过与收集状态写成相同的 JSON。比较两份 tests.json 时关注 acceptance_profile、case_ids、outcome 和 suite_sha256。运行顺序和耗时不参与判定。配置内容进入摘要，旧版只基于文件生成的摘要不能直接复用。
+
+如果补丁无法应用，先看 git apply --check 的退出状态。完整返回 1 归入无效证据；输出被截断、预检异常退出或实际写入失败归入环境错误。详见 [ADR 0073](../docs/adr/0073-acceptance-profile.md)。
+
 ## 判断边界
 
 本地复核仍使用同一套件，不能当作隐藏判分。无 profile 的旧布尔模拟器用于复习编排，不能作为 parser-v1 的验收证据。设计见 [ADR 0072](../docs/adr/0072-local-repair-evidence.md)。

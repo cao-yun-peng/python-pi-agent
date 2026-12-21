@@ -49,6 +49,14 @@ def _bound(
         )
     return (
         evidence.valid_for(patch, base_commit=base_commit, suite_sha256=suite_sha256)
+        and (
+            evidence.acceptance_profile is None
+            or (
+                len(evidence.case_ids)
+                == evidence.executed
+                == len(set(evidence.case_ids))
+            )
+        )
         and evidence.phase == phase
         and evidence.outcome == ("passed" if evidence.passed else "failed")
         and evidence.executed == evidence.passed_count + evidence.failed_count
@@ -75,6 +83,11 @@ class StrictAcceptancePolicy:
         base_commit: str,
         suite_sha256: str | None,
     ) -> str:
+        if (
+            tests.acceptance_profile != grade.acceptance_profile
+            or tests.case_ids != grade.case_ids
+        ):
+            return "invalid_grade"
         if not _bound(tests, patch, "verify", base_commit, suite_sha256) or not _bound(
             grade, patch, "grade", base_commit, suite_sha256
         ):

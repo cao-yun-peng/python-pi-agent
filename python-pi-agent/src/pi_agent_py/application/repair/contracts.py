@@ -168,6 +168,60 @@ Outcome = Literal[
 
 
 @dataclass(frozen=True, slots=True)
+class AcceptanceProfile:
+    """Trusted policy for tests/<module>.py unittest cases, shared by both drivers."""
+
+    name: str
+    target: str
+    regression_ids: tuple[str, ...]
+    expected_exceptions: tuple[str, ...] = ("AssertionError", "AttributeError")
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]+", self.name
+        ):
+            raise ValueError("invalid acceptance profile name")
+        if not isinstance(self.regression_ids, tuple) or not self.regression_ids:
+            raise ValueError("regression cases required")
+        if any(
+            not isinstance(case, str)
+            or not re.fullmatch(r"test_\w+\.[A-Za-z_]\w*\.test_\w+", case, re.ASCII)
+            for case in self.required_ids
+        ) or len(set(self.required_ids)) != len(self.required_ids):
+            raise ValueError("expected unique module.Class.test_method IDs")
+        if (
+            not isinstance(self.expected_exceptions, tuple)
+            or not self.expected_exceptions
+            or any(
+                not isinstance(name, str) or not name.isidentifier()
+                for name in self.expected_exceptions
+            )
+            or len(set(self.expected_exceptions)) != len(self.expected_exceptions)
+        ):
+            raise ValueError("expected unique exception names")
+
+    @property
+    def required_ids(self) -> tuple[str, ...]:
+        return (self.target, *self.regression_ids)
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        return tuple(
+            sorted({f"tests/{case.split('.')[0]}.py" for case in self.required_ids})
+        )
+
+
+PARSER_V1 = AcceptanceProfile(
+    "parser-v1",
+    "test_parser.ParserTests.test_none_input",
+    (
+        "test_regression.RegressionTests.test_empty",
+        "test_regression.RegressionTests.test_strip",
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
 class TestEvidence:
     patch_sha256: str
     executed: int
@@ -184,6 +238,8 @@ class TestEvidence:
     duration_ms: int = 0
     summary: str = ""
     log_ref: str | None = None
+    acceptance_profile: str | None = None
+    case_ids: tuple[str, ...] = ()
 
     def valid_for(
         self, patch: PatchCandidate, *, base_commit: str, suite_sha256: str
