@@ -244,25 +244,35 @@ class RepairWorkflow:
                 else {"result": reproduced},
             )
         suite: str | None = None
+        enter_reason = "reproduced"
         if isinstance(reproduced, ReproductionResult):
-            if reproduced != ReproductionResult.REPRODUCED:
+            if reproduced == ReproductionResult.REPRODUCTION_UNAVAILABLE:
+                if ticket.acceptance_profile is not None:
+                    return log.emit("reproduction_invalid")
+                enter_reason = "reproduction_unavailable"
+                if isinstance(self.checks, ProfiledChecks):
+                    suite = self.checks.suite_sha256
+                    if not isinstance(suite, str) or not suite:
+                        return log.emit("reproduction_invalid")
+            elif reproduced != ReproductionResult.REPRODUCED:
                 return log.emit(
                     "reproduction_invalid"
                     if reproduced == ReproductionResult.TEST_INVALID
                     else reproduced.value
                 )
-            if not isinstance(self.checks, ProfiledChecks):
-                return log.emit("reproduction_invalid")
-            suite = self.checks.suite_sha256
-            if not isinstance(suite, str) or not suite:
-                return log.emit("reproduction_invalid")
+            else:
+                if not isinstance(self.checks, ProfiledChecks):
+                    return log.emit("reproduction_invalid")
+                suite = self.checks.suite_sha256
+                if not isinstance(suite, str) or not suite:
+                    return log.emit("reproduction_invalid")
         elif type(reproduced) is not bool or ticket.acceptance_profile is not None:
             return log.emit("reproduction_invalid")
         elif not reproduced:
             return log.emit("not_reproduced")
 
         grade_spec = self.grader.grade_spec if self.grader else None
-        log.emit("reproduced")
+        log.emit(enter_reason)
         seen: set[str] = set()
         prompt = ticket.prompt
         while True:

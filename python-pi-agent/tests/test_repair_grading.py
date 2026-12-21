@@ -309,6 +309,163 @@ class SWEbenchAndDockerAdapterTests(unittest.IsolatedAsyncioTestCase):
             evidence = await adapter.grade(bad_ticket, patch)
             self.assertEqual(evidence.outcome, "test_invalid")
 
+    async def test_swebench_adapter_records_duration_ms_and_archives_f2p_p2p_details(
+        self,
+    ) -> None:
+        base = "a" * 40
+        task = CodingTask("BUG-001", "example/parser", base, "Fix None", "img:v1")
+        ticket = _ticket(base, acceptance_profile=None)
+        patch = PatchCandidate.from_diff(
+            1,
+            _patch("+    if value is None:\n+        return ''\n+    return value.strip()\n"),
+        )
+        run_id = "eval-abc123"
+        ticks = iter([100.0, 139.42])
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eval_logs = root / "logs" / "run_evaluation"
+            detail_path = eval_logs / run_id / "pi-repair" / "BUG-001" / "report.json"
+            detail_path.parent.mkdir(parents=True)
+            detail_path.write_text(
+                json.dumps(
+                    {
+                        "BUG-001": {
+                            "patch_successfully_applied": True,
+                            "resolved": True,
+                            "tests_status": {
+                                "FAIL_TO_PASS": {
+                                    "success": ["tests/test_fields.py::test_bug"],
+                                    "failure": [],
+                                },
+                                "PASS_TO_PASS": {
+                                    "success": [f"tests/test_fields.py::test_{i}" for i in range(76)],
+                                    "failure": [],
+                                },
+                            },
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            class FakeTimedGrader:
+                data_sha256 = "d" * 64
+                split = "dev"
+
+                async def evaluate(
+                    self, t: CodingTask, predictions: Path, out: Path
+                ) -> GradeResult:
+                    return GradeResult(
+                        "graded", True, str(out / f"pi-repair.{run_id}.json"), True
+                    )
+
+            out_dir = root / "run"
+            adapter = SWEbenchGraderAdapter(
+                task,
+                FakeTimedGrader(),  # type: ignore[arg-type]
+                out_dir,
+                eval_logs_root=eval_logs,
+                clock=lambda: next(ticks),
+            )
+            evidence = await adapter.grade(ticket, patch)
+            self.assertEqual(evidence.duration_ms, 39420)
+            self.assertEqual(evidence.log_ref, "final/official-details.json")
+            self.assertIn("FAIL_TO_PASS 1/1", evidence.summary)
+            self.assertIn("PASS_TO_PASS 76/76", evidence.summary)
+            self.assertIn("77/77 tests", evidence.summary)
+
+            archived = json.loads(
+                (out_dir / "final" / "official-details.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(archived["official_run_id"], run_id)
+            self.assertEqual(archived["fail_to_pass"]["passed"], 1)
+            self.assertEqual(archived["pass_to_pass"]["passed"], 76)
+            self.assertEqual(archived["total_tests"], 77)
+
+    async def test_reproduction_unavailable_is_honest_for_unprofiled_and_denied_for_profiled(
+        self,
+    ) -> None:
+        base = "a" * 40
+        suite = "b" * 64
+        valid_diff = _patch(
+            "+    if value is None:\n+        return ''\n+    return value.strip()\n"
+        )
+
+        class UnavailableReproChecks:
+            suite_sha256 = suite
+
+            async def reproduce(self, t: RepairTicket) -> ReproductionResult:
+                return ReproductionResult.REPRODUCTION_UNAVAILABLE
+
+            async def test(self, t: RepairTicket, p: PatchCandidate) -> TestEvidence:
+                return TestEvidence(
+                    p.sha256,
+                    1,
+                    True,
+                    base_commit=t.base_commit,
+                    suite_sha256=suite,
+                    phase="verify",
+                    outcome="passed",
+                    passed_count=1,
+                    failed_count=0,
+                    skipped_count=0,
+                    exit_code=0,
+                )
+
+            async def grade(self, t: RepairTicket, p: PatchCandidate) -> TestEvidence:
+                return TestEvidence(
+                    p.sha256,
+                    1,
+                    True,
+                    base_commit=t.base_commit,
+                    suite_sha256=suite,
+                    phase="grade",
+                    outcome="passed",
+                    passed_count=1,
+                    failed_count=0,
+                    skipped_count=0,
+                    exit_code=0,
+                )
+
+        async def repair(prompt: str) -> str:
+            return valid_diff
+
+        # 1. Unprofiled ticket (e.g. SWE-bench): honestly records reproduction_unavailable and proceeds.
+        with TemporaryDirectory() as tmp:
+            ticket = _ticket(base, acceptance_profile=None)
+            artifacts = RepairArtifacts.create(Path(tmp), ticket)
+            result = await RepairWorkflow(
+                repair, UnavailableReproChecks(), _AcceptReviewer()
+            ).run(ticket, artifacts)
+            self.assertEqual(result.state, State.READY_FOR_REVIEW)
+            self.assertEqual(result, replay(artifacts.root / "workflow.jsonl"))
+            events = [
+                json.loads(line)
+                for line in (artifacts.root / "workflow.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+            ]
+            reasons = [e["reason"] for e in events]
+            self.assertIn("reproduction_unavailable", reasons)
+            self.assertNotIn("reproduced", reasons)
+            repro = json.loads(
+                (artifacts.root / "baseline/reproduction.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(repro["result"], "reproduction_unavailable")
+
+        # 2. Profiled ticket (e.g. parser-v1): cannot skip reproduction -> INVALID_EVIDENCE.
+        with TemporaryDirectory() as tmp:
+            ticket = _ticket(base, acceptance_profile="parser-v1")
+            artifacts = RepairArtifacts.create(Path(tmp), ticket)
+            result = await RepairWorkflow(
+                repair, UnavailableReproChecks(), _AcceptReviewer()
+            ).run(ticket, artifacts)
+            self.assertEqual(
+                (result.state, result.reason),
+                (State.INVALID_EVIDENCE, "reproduction_invalid"),
+            )
+
     async def test_docker_environment_closes_before_grading_and_isolates_cleanup_errors(
         self,
     ) -> None:

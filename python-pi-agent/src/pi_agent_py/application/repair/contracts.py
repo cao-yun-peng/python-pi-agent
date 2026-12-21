@@ -149,6 +149,7 @@ class PatchCandidate:
 
 class ReproductionResult(StrEnum):
     REPRODUCED = auto()
+    REPRODUCTION_UNAVAILABLE = auto()
     NOT_REPRODUCED = auto()
     ENVIRONMENT_ERROR = auto()
     TEST_INVALID = auto()

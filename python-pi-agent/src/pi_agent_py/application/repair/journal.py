@@ -16,6 +16,7 @@ _EDGES = {
     S.PREPARING: {"start": S.REPRODUCING},
     S.REPRODUCING: {
         "reproduced": S.REPAIRING,
+        "reproduction_unavailable": S.REPAIRING,
         "not_reproduced": S.NOT_REPRODUCED,
         "reproduction_invalid": S.INVALID_EVIDENCE,
     },
